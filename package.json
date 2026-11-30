@@ -31,8 +31,8 @@
     "test:integration": "vitest run test/integration"
   },
   "dependencies": {
-    "@springfield/ham-radio-api": "^18.5.0",
-    "@springfield/ham-radio-utils": "^4.19.0",
+    "@springfield/ham-radio-api": "^18.5.1",
+    "@springfield/ham-radio-utils": "^4.19.1",
     "loglayer": "^9.4.0",
     "serialport": "^13.0.0"
   },
