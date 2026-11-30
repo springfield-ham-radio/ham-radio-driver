@@ -1879,13 +1879,23 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@springfield/ham-radio-api@npm:^18.3.0, @springfield/ham-radio-api@npm:^18.5.0":
-  version: 18.5.0
-  resolution: "@springfield/ham-radio-api@npm:18.5.0"
+"@springfield/ham-radio-api@npm:^18.5.0":
+  version: 18.6.0
+  resolution: "@springfield/ham-radio-api@npm:18.6.0"
   dependencies:
     loglayer: "npm:^9.4.0"
     ts-brand: "npm:^0.2.0"
-  checksum: 10c0/be78bc73f5fb76d9ce3582f18d9589d72db9b9d396a3234a659d96bec5773cc8bd04ab9309b6d54170139d80c80c0e2f660b2a100367e854c198cd8746d13ab9
+  checksum: 10c0/c383db8dd0457f83d41980026af82a523a6e176c49893e35bb609b9655fc63f0d65469ff3b9395927eeaa36da61597592d93976a2a0205b16fdc7ecd3b714361
+  languageName: node
+  linkType: hard
+
+"@springfield/ham-radio-api@npm:^18.5.1":
+  version: 18.5.1
+  resolution: "@springfield/ham-radio-api@npm:18.5.1"
+  dependencies:
+    loglayer: "npm:^9.4.0"
+    ts-brand: "npm:^0.2.0"
+  checksum: 10c0/64001b9fd618668bbfbaa6daef652c37daa7d6a6e53fcecb386c958057ef26243dfeb4ef8c5f85de87ad594b86b5ffb7f85c4bf18a796b77c282a4193c292e76
   languageName: node
   linkType: hard
 
@@ -1899,8 +1909,8 @@ __metadata:
     "@semantic-release/git": "npm:11.0.1"
     "@semantic-release/github": "npm:12.0.11"
     "@semantic-release/npm": "npm:13.2.0"
-    "@springfield/ham-radio-api": "npm:^18.5.0"
-    "@springfield/ham-radio-utils": "npm:^4.19.0"
+    "@springfield/ham-radio-api": "npm:^18.5.1"
+    "@springfield/ham-radio-utils": "npm:^4.19.1"
     "@types/node": "npm:26.6.6"
     fishery: "npm:2.4.0"
     husky: "npm:9.1.7"
@@ -1915,11 +1925,11 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@springfield/ham-radio-utils@npm:^4.19.0":
-  version: 4.19.0
-  resolution: "@springfield/ham-radio-utils@npm:4.19.0"
+"@springfield/ham-radio-utils@npm:^4.19.1":
+  version: 4.19.1
+  resolution: "@springfield/ham-radio-utils@npm:4.19.1"
   dependencies:
-    "@springfield/ham-radio-api": "npm:^18.3.0"
+    "@springfield/ham-radio-api": "npm:^18.5.0"
     ajv: "npm:^8.20.0"
     ajv-formats: "npm:^3.0.1"
     fishery: "npm:^2.4.0"
@@ -1927,7 +1937,7 @@ __metadata:
     sprintf-js: "npm:^1.1.3"
   bin:
     ham-radio-pack-beta: dist/pack/pack-beta-cli.js
-  checksum: 10c0/31964aca1b7108cb691891f1e1fd1cbdcb2d22ab0e8449ea17131141949e24a3cd957fd3e98572a8ba25d88842acea8f8274e67478bb88309ca9c24b1c7909cb
+  checksum: 10c0/ea06f129633891bbe20cbff1736570860c653edda3d16a67b0d97dfa509b918fae745e8f9b108ce95af53f6bcb385d4d5615958b6f599168b4a38c67ab0fcbff
   languageName: node
   linkType: hard
 
