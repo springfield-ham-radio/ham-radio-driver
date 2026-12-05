@@ -52,11 +52,7 @@ export class KnownFailureReplyError extends DriverError {
   }
 }
 
-export class FrameDecodeError extends DriverError {
-  constructor(message: string) {
-    super("FRAME_DECODE", message);
-  }
-}
+export { FrameDecodeError } from "@springfield/ham-radio-utils";
 
 export class ReadOnlyDriverError extends DriverError {
   constructor() {
@@ -73,8 +69,4 @@ export class ProgrammingModeIdleError extends DriverError {
   }
 }
 
-export class PlaceholderRangeError extends DriverError {
-  constructor(token: string, message: string) {
-    super("PLACEHOLDER_RANGE", `Placeholder ${token}: ${message}`);
-  }
-}
+export { PlaceholderRangeError } from "@springfield/ham-radio-utils";

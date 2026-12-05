@@ -107,8 +107,8 @@ export class WriteExecutor implements StepExecutor {
         params.context,
       );
 
-      await this.verifyChunkIfEnabled(params, address, chunkData);
       await wait(params.delay);
+      await this.verifyChunkIfEnabled(params, address, chunkData);
       advanceProgress(params.context);
     }
   }

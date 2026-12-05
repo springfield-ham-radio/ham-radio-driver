@@ -3,7 +3,7 @@ import type { ProtocolContext } from "../protocol-context.js";
 import { throwIfProtocolCancelled } from "./cancel-guard.js";
 import { checkFailWhen, extractExpectData, getExpectedLength, matchExpect } from "./expect-matcher.js";
 import { CleanupBudgetExceededError } from "./cleanup-budget-error.js";
-import { readFrameWithResidue } from "../framing/frame-reader.js";
+import { clearReceiveResidue, readFrameWithResidue } from "../framing/frame-reader.js";
 import { readFixedLengthWithResidue } from "./port-receive-residue.js";
 import { exchangeUsesFraming } from "./framing-context.js";
 import type { RadioFailWhen } from "@springfield/ham-radio-api";
@@ -237,13 +237,18 @@ export abstract class ProtocolOperationTemplate {
 
     throwIfBudgetExceeded(config.deadlineAt);
 
+    const useFraming = exchangeUsesFraming(config, context);
+
+    // An exchange that only expects reads the reply to an earlier send, which may already be in the residue.
+    if (useFraming && config.send !== undefined) {
+      clearReceiveResidue(context);
+    }
+
     if (config.expect === undefined) {
-      await this.sendData(config, context, exchangeUsesFraming(config, context));
+      await this.sendData(config, context, useFraming);
       await delayMs(config.delay, config.deadlineAt);
       return new Uint8Array(0);
     }
-
-    const useFraming = exchangeUsesFraming(config, context);
 
     if (useFraming && config.expect !== undefined) {
       if (context.frameDecoder === undefined) {
@@ -263,6 +268,7 @@ export abstract class ProtocolOperationTemplate {
         await this.sendData(config, context, useFraming);
         await delayMs(config.delay, config.deadlineAt);
         const decoded = await pending.promise;
+        context.variables.set("lastReceivedFrame", decoded.raw);
         return this.handleData(Buffer.from(decoded.payload), config, context, useFraming);
       } catch (error) {
         pending.cancel();

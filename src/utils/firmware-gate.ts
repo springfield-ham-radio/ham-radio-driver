@@ -27,6 +27,19 @@ const asString = (value: unknown): string | undefined => {
   return String(value);
 };
 
+const normaliseVersionForSemver = (raw: string): string | undefined => {
+  if (!/^\d+(?:\.\d+){0,2}$/.test(raw)) {
+    return undefined;
+  }
+
+  const parts = raw.split(".").map((part) => part.replace(/^0+(?=\d)/, ""));
+  while (parts.length < 3) {
+    parts.push("0");
+  }
+
+  return valid(parts.join(".")) ?? undefined;
+};
+
 export const matchFirmwareValue = (value: string, match: RadioFirmwareMatch): boolean => {
   if ("exact" in match) {
     return match.exact.includes(value);
@@ -37,7 +50,7 @@ export const matchFirmwareValue = (value: string, match: RadioFirmwareMatch): bo
     return prefixes.some((prefix) => value.startsWith(prefix));
   }
 
-  const regex = new RegExp(match.regex);
+  const regex = new RegExp(`^(?:${match.regex})$`);
   const result = regex.exec(value);
   if (!result) {
     return false;
@@ -52,11 +65,12 @@ export const matchFirmwareValue = (value: string, match: RadioFirmwareMatch): bo
     return false;
   }
 
-  if (!valid(version)) {
+  const normalised = normaliseVersionForSemver(version);
+  if (normalised === undefined) {
     return false;
   }
 
-  return satisfies(version, match.semver);
+  return satisfies(normalised, match.semver);
 };
 
 export const evaluateFirmwareGate = (
