@@ -1,6 +1,6 @@
 import type { ProtocolContext } from "../protocol-context.js";
 import type { RadioProtocolStep } from "@springfield/ham-radio-api";
-import { applyExtracts } from "../utils/expect-matcher.js";
+import { applyExtracts } from "@springfield/ham-radio-utils";
 import { executeExchange } from "../utils/step-utils.js";
 import { isExchangeStep } from "../utils/step-guards.js";
 import { stepUsesFraming } from "../utils/framing-context.js";
