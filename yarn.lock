@@ -1889,13 +1889,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@springfield/ham-radio-api@npm:^18.5.1":
-  version: 18.5.1
-  resolution: "@springfield/ham-radio-api@npm:18.5.1"
+"@springfield/ham-radio-api@npm:^18.8.0":
+  version: 18.8.0
+  resolution: "@springfield/ham-radio-api@npm:18.8.0"
   dependencies:
     loglayer: "npm:^9.4.0"
     ts-brand: "npm:^0.2.0"
-  checksum: 10c0/64001b9fd618668bbfbaa6daef652c37daa7d6a6e53fcecb386c958057ef26243dfeb4ef8c5f85de87ad594b86b5ffb7f85c4bf18a796b77c282a4193c292e76
+  checksum: 10c0/9ec710c012fdc8564b34efc03c796bf931efdedc2c2280d869782f4e98437df330f47f547de0f81e19f17fa9bc00975d786d3cb57aefedccd3741bf628680ce5
   languageName: node
   linkType: hard
 
@@ -1909,15 +1909,17 @@ __metadata:
     "@semantic-release/git": "npm:11.0.1"
     "@semantic-release/github": "npm:12.0.11"
     "@semantic-release/npm": "npm:13.2.0"
-    "@springfield/ham-radio-api": "npm:^18.5.1"
+    "@springfield/ham-radio-api": "npm:^18.8.0"
     "@springfield/ham-radio-utils": "npm:^4.19.1"
     "@types/node": "npm:26.6.6"
+    "@types/semver": "npm:^7.8.0"
     fishery: "npm:2.4.0"
     husky: "npm:9.1.7"
     loglayer: "npm:^9.4.0"
     oxfmt: "npm:^0.79.0"
     oxlint: "npm:1.94.0"
     semantic-release: "npm:26.0.1"
+    semver: "npm:^7.8.6"
     serialport: "npm:^13.0.0"
     typescript: "npm:7.0.2"
     vite: "npm:^8.3.8"
@@ -2014,6 +2016,13 @@ __metadata:
   version: 2.4.4
   resolution: "@types/normalize-package-data@npm:2.4.4"
   checksum: 10c0/aef7bb9b015883d6f4119c423dd28c4bdc17b0e8a0ccf112c78b4fe0e91fbc4af7c6204b04bba0e199a57d2f3fbbd5b4a14bf8739bf9d2a39b2a0aad545e0f86
+  languageName: node
+  linkType: hard
+
+"@types/semver@npm:^7.8.0":
+  version: 7.8.0
+  resolution: "@types/semver@npm:7.8.0"
+  checksum: 10c0/46a1f38e36013448b279798e8b134e7e8de3b3630b1f40683903b9d57d36dd1d70838515570ed9a149fa09e9c381b9e39319b58d7b9f3b929b42ae2becff7aa3
   languageName: node
   linkType: hard
 

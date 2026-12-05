@@ -1,12 +1,13 @@
 import type { ProtocolContext } from "../protocol-context.js";
-import type { RadioByteToken, RadioExpect, RadioExchange, RadioMemorySegment, RadioProtocolStep } from "@springfield/ham-radio-api";
+import type { RadioByteToken, RadioExpect, RadioMemorySegment, RadioProtocolStep, RadioProtocolExchangeStep } from "@springfield/ham-radio-api";
 import { throwIfProtocolCancelled } from "../utils/cancel-guard.js";
 import { executeExchange, extractDataFromResponse } from "../utils/step-utils.js";
 import { consumeResidueBytes, residueStartsWith } from "../utils/port-receive-residue.js";
-import { inclusiveSegmentSize, isExpectBytes, isExpectUntil, parseLiteralByte } from "../utils/token-utils.js";
+import { inclusiveSegmentSize, isExpectBytes, isExpectPrefix, isExpectUntil, parseLiteralByte } from "../utils/token-utils.js";
 import { isReadStep } from "../utils/step-guards.js";
 import { advanceProgress } from "../utils/progress-utils.js";
 import { readLoopOptions, wait } from "../utils/write-chunks.js";
+import { stepUsesFraming } from "../utils/framing-context.js";
 import { StepExecutor } from "./base.js";
 
 interface ReadResume {
@@ -45,11 +46,15 @@ const shouldPrefixNextAfterAck = (context: ProtocolContext, ready?: RadioByteTok
 };
 
 const withReadyPrefix = (ready: RadioByteToken, expect: RadioExpect): RadioExpect => {
-  if (isExpectBytes(expect) || isExpectUntil(expect)) {
+  if (isExpectBytes(expect) || isExpectUntil(expect) || isExpectPrefix(expect)) {
     throw new Error("read.ready requires an expect token or token array");
   }
 
-  return Array.isArray(expect) ? [ready, ...expect] : [ready, expect];
+  if (Array.isArray(expect)) {
+    return [ready, ...expect];
+  }
+
+  return [ready, expect];
 };
 
 export class ReadExecutor implements StepExecutor {
@@ -62,7 +67,7 @@ export class ReadExecutor implements StepExecutor {
       throw new Error("ReadExecutor received a non-read step");
     }
 
-    const { ack, expect, segments: segmentNames, send, timeout } = step.read;
+    const { ack, expect, segments: segmentNames, send, timeout, retry } = step.read;
     const { delay, ready } = readLoopOptions(step.read);
     const readResume: ReadResume = { prefixNext: false };
 
@@ -111,6 +116,8 @@ export class ReadExecutor implements StepExecutor {
         segmentConfig,
         send,
         timeout,
+        retry,
+        framed: stepUsesFraming(step, context),
       });
 
       const segmentChunkLogs = context.variables.get("lastReadSegmentChunks") || [];
@@ -124,7 +131,7 @@ export class ReadExecutor implements StepExecutor {
   }
 
   private async readSegmentData(params: {
-    ack?: RadioExchange;
+    ack?: RadioProtocolExchangeStep;
     context: ProtocolContext;
     delay: number;
     expect: RadioExpect;
@@ -133,6 +140,8 @@ export class ReadExecutor implements StepExecutor {
     segmentConfig: RadioMemorySegment;
     send: RadioByteToken[];
     timeout?: number;
+    retry?: import("@springfield/ham-radio-api").RadioRetry;
+    framed?: boolean;
   }): Promise<Uint8Array> {
     const { endAddress, startAddress } = params.segmentConfig;
     const chunkSize = params.context.memoryConfig.chunkSize;
@@ -166,7 +175,10 @@ export class ReadExecutor implements StepExecutor {
 
       params.readResume.prefixNext = false;
 
-      await executeExchange({ expect: frameExpect, send: params.send, timeout: params.timeout }, params.context);
+      await executeExchange(
+        { expect: frameExpect, send: params.send, timeout: params.timeout, retry: params.retry, framed: params.framed },
+        params.context,
+      );
       const startSent = params.context.variables.get("lastSentData");
       const startReceived = params.context.variables.get("lastReceivedData");
       const chunkData = extractDataFromResponse(startReceived, frameExpect, params.context);
@@ -185,7 +197,14 @@ export class ReadExecutor implements StepExecutor {
         const ackExpectsReply = params.ack.expect !== undefined;
 
         try {
-          await executeExchange(params.ack, params.context);
+          await executeExchange(
+            {
+              ...params.ack,
+              retry: params.retry,
+              framed: params.ack.framed !== undefined ? params.ack.framed : params.framed,
+            },
+            params.context,
+          );
           endSent = params.context.variables.get("lastSentData");
           endReceived = params.context.variables.get("lastReceivedData");
           params.readResume.prefixNext = shouldPrefixNextAfterAck(params.context, params.ready, ackExpectsReply);

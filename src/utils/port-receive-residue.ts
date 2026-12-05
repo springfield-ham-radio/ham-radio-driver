@@ -8,9 +8,15 @@ type FixedLengthRead = {
   handleData: (data: Buffer) => void;
 };
 
+export type ActivePortRead = {
+  handleData: (data: Buffer) => void;
+};
+
+const isFixedLengthRead = (read: FixedLengthRead | ActivePortRead): read is FixedLengthRead => "accumulated" in read;
+
 export type PortReceiveState = {
   residue: Uint8Array;
-  fixedRead: FixedLengthRead | null;
+  fixedRead: FixedLengthRead | ActivePortRead | null;
   tapInstalled: boolean;
   tapPort?: ProtocolContext["port"];
 };
@@ -124,7 +130,7 @@ const takeFromResidue = (state: PortReceiveState, count: number): Uint8Array => 
 };
 
 const returnPartialToResidue = (state: PortReceiveState): void => {
-  if (state.fixedRead === null || state.fixedRead.accumulated === 0) {
+  if (state.fixedRead === null || !isFixedLengthRead(state.fixedRead) || state.fixedRead.accumulated === 0) {
     return;
   }
 
@@ -194,7 +200,7 @@ export const readFixedLengthWithResidue = (
   };
 
   const tryComplete = (): void => {
-    if (state.fixedRead === null) {
+    if (state.fixedRead === null || !isFixedLengthRead(state.fixedRead)) {
       return;
     }
 
@@ -216,7 +222,7 @@ export const readFixedLengthWithResidue = (
   };
 
   const handleData = (data: Buffer): void => {
-    if (settled || state.fixedRead === null) {
+    if (settled || state.fixedRead === null || !isFixedLengthRead(state.fixedRead)) {
       return;
     }
 

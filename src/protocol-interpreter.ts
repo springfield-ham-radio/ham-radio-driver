@@ -1,9 +1,13 @@
 import type { Radio, RadioProtocolStep } from '@springfield/ham-radio-api';
 import type { ProtocolContext } from './protocol-context.js';
 import { StepExecutorRegistry } from './executors/index.js';
+import { ReadOnlyDriverError } from './errors.js';
 import { throwIfProtocolCancelled } from './utils/cancel-guard.js';
+import { ensureSession } from './utils/ensure-session.js';
+import { runFirmwareGateIfNeeded } from './utils/memory-gate.js';
 import { countProtocolProgressUnits } from './utils/progress-utils.js';
 import { getOnErrorSteps, runProtocolOnErrorCleanup } from './utils/protocol-on-error.js';
+import { buildWriteChunkPlans } from './utils/write-plan.js';
 
 /**
  * ProtocolInterpreter is responsible for executing radio communication protocols
@@ -91,6 +95,21 @@ export class ProtocolInterpreter {
     const steps = protocol[operation] as RadioProtocolStep[];
     const onErrorSteps = getOnErrorSteps(protocol.onError, operation);
 
+    if (operation === 'writeMemory' && steps.length === 0) {
+      throw new ReadOnlyDriverError();
+    }
+
+    this.context.pendingOperation = operation;
+    ensureSession(this.context, protocol);
+
+    if (operation === 'writeMemory' && buffer) {
+      buildWriteChunkPlans(steps, protocol.memoryConfig, buffer.length);
+    }
+
+    if (this.context.sessionInfo) {
+      this.context.sessionInfo.operation = operation;
+    }
+
     const rethrowAfterCleanup = async (error: unknown): Promise<never> => {
       try {
         await runProtocolOnErrorCleanup(this.context, onErrorSteps);
@@ -137,6 +156,7 @@ export class ProtocolInterpreter {
         this.context.totalSteps = steps.length;
 
         try {
+          runFirmwareGateIfNeeded(protocol, steps, i, this.context);
           await this.executorRegistry.executeStep(step, this.context);
 
           // Log successful command completion if UI logger is available
@@ -166,6 +186,10 @@ export class ProtocolInterpreter {
 
     if (this.context.progressIndicator) {
       this.context.progressIndicator.setValue(1);
+    }
+
+    if (this.context.sessionInfo) {
+      this.context.sessionInfo.completed = true;
     }
   }
 

@@ -1,5 +1,6 @@
-import type { RadioByteToken, RadioExpect, RadioExpectBytes, RadioExpectUntil } from "@springfield/ham-radio-api";
+import type { RadioByteToken, RadioExpect, RadioExpectBytes, RadioExpectPrefix, RadioExpectUntil } from "@springfield/ham-radio-api";
 import type { ProtocolContext } from "../protocol-context.js";
+import { encodeInteger, parsePlaceholderToken } from "./placeholders.js";
 
 const HEX_BYTE = /^0x[0-9a-fA-F]{1,2}$/i;
 
@@ -10,6 +11,9 @@ export const isExpectBytes = (expect: RadioExpect): expect is RadioExpectBytes =
 
 export const isExpectUntil = (expect: RadioExpect): expect is RadioExpectUntil =>
   typeof expect === "object" && expect !== null && !Array.isArray(expect) && "until" in expect;
+
+export const isExpectPrefix = (expect: RadioExpect): expect is RadioExpectPrefix =>
+  typeof expect === "object" && expect !== null && !Array.isArray(expect) && "prefix" in expect;
 
 export const numberToBytes = (value: number, size: number, endianness: "big" | "little"): number[] => {
   const bytes: number[] = [];
@@ -59,19 +63,94 @@ export const getBlockNumber = (context: ProtocolContext): number => {
   return Math.floor(getCurrentAddress(context) / chunkSize);
 };
 
-const resolvePlaceholder = (token: string, context: ProtocolContext): number[] => {
-  switch (token) {
-    case "$address":
-      return numberToBytes(getCurrentAddress(context), context.memoryConfig.addressSize, context.memoryConfig.addressEndianness);
-    case "$block":
-      return numberToBytes(getBlockNumber(context), context.memoryConfig.addressSize, context.memoryConfig.addressEndianness);
-    case "$chunkSize":
-      return [getChunkLength(context) & 0xff];
-    case "$length":
-      return [getChunkLength(context) & 0xff];
+const resolveIntegerPlaceholder = (
+  name: "address" | "block" | "chunkSize" | "length",
+  context: ProtocolContext,
+  type?: string,
+  offset = 0,
+): number[] => {
+  let value: number;
+  switch (name) {
+    case "address":
+      value = getCurrentAddress(context);
+      break;
+    case "block":
+      value = getBlockNumber(context);
+      break;
+    case "chunkSize":
+    case "length":
+      value = getChunkLength(context);
+      break;
     default:
-      throw new Error(`Unknown placeholder: ${token}`);
+      value = 0;
   }
+
+  value += offset;
+
+  if (type !== undefined) {
+    return encodeInteger(value, type as Parameters<typeof encodeInteger>[1]);
+  }
+
+  if (name === "address" || name === "block") {
+    return numberToBytes(value, context.memoryConfig.addressSize, context.memoryConfig.addressEndianness);
+  }
+
+  return [value & 0xff];
+};
+
+const resolveVarPlaceholder = (name: string, type: string | undefined, context: ProtocolContext): number[] => {
+  const value = context.variables.get(`var.${name}`);
+  if (value === undefined) {
+    throw new Error(`Unknown session variable: var.${name}`);
+  }
+
+  if (type !== undefined && typeof value === "number") {
+    return encodeInteger(value, type as Parameters<typeof encodeInteger>[1]);
+  }
+
+  if (value instanceof Uint8Array) {
+    return Array.from(value);
+  }
+
+  if (Array.isArray(value)) {
+    return value.map((entry) => {
+      if (typeof entry !== "number") {
+        throw new Error(`Invalid var.${name} byte value`);
+      }
+      return entry & 0xff;
+    });
+  }
+
+  if (typeof value === "string") {
+    return [...new TextEncoder().encode(value)];
+  }
+
+  throw new Error(`Cannot expand var.${name} to bytes`);
+};
+
+const resolvePlaceholder = (token: string, context: ProtocolContext): number[] => {
+  const parsed = parsePlaceholderToken(token);
+  if (!parsed) {
+    throw new Error(`Unknown placeholder: ${token}`);
+  }
+
+  if (parsed.kind === "literal" && parsed.name === "$session") {
+    const session = context.sessionToken;
+    if (!session) {
+      throw new Error("Session token is not initialized");
+    }
+    return Array.from(session);
+  }
+
+  if (parsed.kind === "integer") {
+    return resolveIntegerPlaceholder(parsed.name, context, parsed.type, parsed.offset);
+  }
+
+  if (parsed.kind === "var") {
+    return resolveVarPlaceholder(parsed.name, parsed.type, context);
+  }
+
+  throw new Error(`Unsupported placeholder: ${token}`);
 };
 
 /**
