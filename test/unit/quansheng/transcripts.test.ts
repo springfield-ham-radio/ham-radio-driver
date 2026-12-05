@@ -3,12 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RadioModelId, type Radio } from "@springfield/ham-radio-api";
 import { ProtocolInterpreter } from "../../../src/protocol-interpreter.js";
 import type { ProtocolContext } from "../../../src/protocol-context.js";
-import {
-  FirmwareMismatchError,
-  KnownFailureReplyError,
-  ReadOnlyDriverError,
-  WriteVerifyError,
-} from "../../../src/errors.js";
+import { FirmwareMismatchError, KnownFailureReplyError, ReadOnlyDriverError } from "../../../src/errors.js";
 import { createFrameCodec } from "../../../src/framing/frame-codec.js";
 import { FakeQuanshengRadio, quanshengFraming } from "../../utils/fake-quansheng-radio.js";
 import { createSessionTokenBytes } from "../../../src/utils/session.js";
@@ -280,9 +275,10 @@ describe("quansheng/transcripts", () => {
     context.pendingOperation = "writeMemory";
 
     const interpreter = new ProtocolInterpreter(context);
-    await expect(interpreter.executeProtocol(createWritableQuanshengConfig(), "writeMemory", image)).rejects.toThrow(
-      WriteVerifyError,
-    );
+    await expect(interpreter.executeProtocol(createWritableQuanshengConfig(), "writeMemory", image)).rejects.toMatchObject({
+      name: "WriteVerifyError",
+      address: 128,
+    });
 
     expect(decodePayload(writes.at(-1)!)).toBe(0xdd);
   });

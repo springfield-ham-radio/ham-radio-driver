@@ -152,24 +152,35 @@ describe("framing/frame-codec", () => {
   it("rejects oversized declared lengths before waiting for the full frame", () => {
     const strict = createFrameCodec({ ...quanshengFraming, decode: { verifyChecksum: false, resync: "header", maxFrameBytes: 32 } });
     const decoder = strict.createDecoder();
-    const started = Date.now();
-    const { frames, error } = decoder.push(Uint8Array.from(hex("AB CD FF 7F")));
-    const elapsed = Date.now() - started;
-    expect(frames).toHaveLength(0);
-    expect(error).toBeUndefined();
-    expect(elapsed).toBeLessThan(50);
+    const validPayload = Uint8Array.from(hex("15 05 00 00 41"));
+    const validFrame = strict.encode(validPayload);
+
+    const oversized = decoder.push(Uint8Array.from(hex("AB CD FF 7F")));
+    expect(oversized.frames).toHaveLength(0);
+    expect(oversized.error).toBeUndefined();
+
+    const recovered = decoder.push(validFrame);
+    expect(recovered.error).toBeUndefined();
+    expect(recovered.frames).toHaveLength(1);
+    expect([...recovered.frames[0]!.payload]).toEqual([...validPayload]);
   });
 
   it("discards an echoed wire frame when discardEcho is enabled", () => {
     const echoCodec = createFrameCodec({ ...quanshengFraming, decode: { verifyChecksum: false, discardEcho: true, resync: "header" } });
     const decoder = echoCodec.createDecoder() as ReturnType<typeof echoCodec.createDecoder> & { noteSentFrame: (f: Uint8Array) => void };
-    const payload = Uint8Array.from(hex("14 05 04 00 6a 39 57 64"));
-    const wire = echoCodec.encode(payload);
-    decoder.noteSentFrame(wire);
-    const { frames } = decoder.push(wire);
+    const echoPayload = Uint8Array.from(hex("14 05 04 00 6a 39 57 64"));
+    const echoWire = echoCodec.encode(echoPayload);
+    const replyPayload = Uint8Array.from(hex("15 05 00 00 41"));
+    const replyWire = echoCodec.encode(replyPayload);
+
+    decoder.noteSentFrame(echoWire);
+    const { frames } = decoder.push(echoWire);
     expect(frames).toHaveLength(0);
-    const echoed = decoder.push(Uint8Array.from(hex("15 05 00 00")));
-    expect(echoed.frames).toHaveLength(0);
+
+    const reply = decoder.push(replyWire);
+    expect(reply.error).toBeUndefined();
+    expect(reply.frames).toHaveLength(1);
+    expect([...reply.frames[0]!.payload]).toEqual([...replyPayload]);
   });
 
   it("honours checksum endianness on encode", () => {

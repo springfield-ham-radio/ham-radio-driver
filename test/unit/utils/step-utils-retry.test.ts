@@ -20,7 +20,7 @@ describe("executeExchange retry", () => {
   it("retries after a frame decode error", async () => {
     const codec = createFrameCodec(framing);
     const payload = Uint8Array.from([0x15, 0x05, 0x00, 0x00]);
-  const good = codec.encode(payload);
+    const good = codec.encode(payload);
     const bad = Uint8Array.from(good);
     bad[bad.length - 3] ^= 0xff;
 
