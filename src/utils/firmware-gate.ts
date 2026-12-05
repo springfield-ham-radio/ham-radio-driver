@@ -27,29 +27,17 @@ const asString = (value: unknown): string | undefined => {
   return String(value);
 };
 
-const stripLeadingZeros = (part: string): string => part.replace(/^0+(?=\d)/, "") || "0";
-
-export const normaliseVersionForSemver = (raw: string): string | undefined => {
-  if (raw.includes("-") || raw.includes("+")) {
+const normaliseVersionForSemver = (raw: string): string | undefined => {
+  if (!/^\d+(?:\.\d+){0,2}$/.test(raw)) {
     return undefined;
   }
 
-  const parts = raw.split(".");
-  if (parts.length < 1 || parts.length > 3) {
-    return undefined;
+  const parts = raw.split(".").map((part) => part.replace(/^0+(?=\d)/, ""));
+  while (parts.length < 3) {
+    parts.push("0");
   }
 
-  if (!parts.every((part) => /^\d+$/.test(part))) {
-    return undefined;
-  }
-
-  const numeric = parts.map(stripLeadingZeros);
-  while (numeric.length < 3) {
-    numeric.push("0");
-  }
-
-  const normalised = numeric.join(".");
-  return valid(normalised) ?? undefined;
+  return valid(parts.join(".")) ?? undefined;
 };
 
 export const matchFirmwareValue = (value: string, match: RadioFirmwareMatch): boolean => {
