@@ -13,7 +13,7 @@ export const formatFirmwareRefusalMessage = (
 ): string => {
   const resolved = template ?? DEFAULT_FIRMWARE_REFUSAL_MESSAGE;
   const reported = value ?? "(unknown)";
-  return resolved.replaceAll("{value}", reported).replaceAll("{label}", label);
+  return resolved.replace(/\{(label|value)\}/g, (_match, name: string) => (name === "label" ? label : reported));
 };
 
 export const runFirmwareGateIfNeeded = (
