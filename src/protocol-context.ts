@@ -1,6 +1,6 @@
 import type { SerialPort } from "serialport";
 import type { RadioProgressIndicator, RadioMemoryConfig, RadioMemorySegment, RadioSessionInfo } from "@springfield/ham-radio-api";
-import type { FrameCodec, FrameDecoder } from "./framing/frame-codec.js";
+import type { FrameCodec, FrameDecoder } from "@springfield/ham-radio-utils";
 import type { UILogger } from "@springfield/ham-radio-utils";
 import type { PortReceiveState } from "./utils/port-receive-residue.js";
 

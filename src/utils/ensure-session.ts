@@ -1,6 +1,6 @@
 import type { Radio, RadioProtocolStep } from "@springfield/ham-radio-api";
 import type { ProtocolContext } from "../protocol-context.js";
-import { createFrameCodec } from "../framing/frame-codec.js";
+import { createFrameCodec } from "@springfield/ham-radio-utils";
 import { createSessionTokenBytes, defaultRandomBytes } from "./session.js";
 import { isCatReadStep, isCatWriteStep, isReadStep, isWriteStep } from "./step-guards.js";
 

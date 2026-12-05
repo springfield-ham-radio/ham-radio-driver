@@ -1,7 +1,7 @@
 import type { ProtocolContext } from "../protocol-context.js";
 import { CleanupBudgetExceededError } from "../utils/cleanup-budget-error.js";
 import { ensurePortReceiveTap, getPortReceiveState } from "../utils/port-receive-residue.js";
-import type { DecodedFrame, FrameDecoder } from "./frame-codec.js";
+import type { DecodedFrame, FrameDecoder } from "@springfield/ham-radio-utils";
 
 type FrameReadHandle = {
   promise: Promise<DecodedFrame>;
