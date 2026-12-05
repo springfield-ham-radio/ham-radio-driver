@@ -237,26 +237,23 @@ export abstract class ProtocolOperationTemplate {
 
     throwIfBudgetExceeded(config.deadlineAt);
 
+    const useFraming = exchangeUsesFraming(config, context);
+
+    // An exchange that only expects reads the reply to an earlier send, which may already be in the residue.
+    if (useFraming && config.send !== undefined) {
+      clearReceiveResidue(context);
+    }
+
     if (config.expect === undefined) {
-      const sendOnlyFramed = exchangeUsesFraming(config, context);
-      if (sendOnlyFramed) {
-        clearReceiveResidue(context);
-        context.frameDecoder?.reset();
-      }
-      await this.sendData(config, context, sendOnlyFramed);
+      await this.sendData(config, context, useFraming);
       await delayMs(config.delay, config.deadlineAt);
       return new Uint8Array(0);
     }
-
-    const useFraming = exchangeUsesFraming(config, context);
 
     if (useFraming && config.expect !== undefined) {
       if (context.frameDecoder === undefined) {
         throw new Error("Frame decoder is not initialized");
       }
-
-      clearReceiveResidue(context);
-      context.frameDecoder.reset();
 
       const pending = readFrameWithResidue(
         context,
