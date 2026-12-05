@@ -31,9 +31,10 @@
     "test:integration": "vitest run test/integration"
   },
   "dependencies": {
-    "@springfield/ham-radio-api": "^18.5.1",
+    "@springfield/ham-radio-api": "^18.8.0",
     "@springfield/ham-radio-utils": "^4.19.1",
     "loglayer": "^9.4.0",
+    "semver": "^7.8.6",
     "serialport": "^13.0.0"
   },
   "devDependencies": {
@@ -44,6 +45,7 @@
     "@semantic-release/github": "12.0.11",
     "@semantic-release/npm": "13.2.0",
     "@types/node": "26.6.6",
+    "@types/semver": "^7.8.0",
     "fishery": "2.4.0",
     "husky": "9.1.7",
     "oxfmt": "^0.79.0",

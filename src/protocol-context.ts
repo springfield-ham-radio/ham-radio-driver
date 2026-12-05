@@ -1,5 +1,6 @@
 import type { SerialPort } from "serialport";
-import type { RadioProgressIndicator, RadioMemoryConfig, RadioMemorySegment } from "@springfield/ham-radio-api";
+import type { RadioProgressIndicator, RadioMemoryConfig, RadioMemorySegment, RadioSessionInfo } from "@springfield/ham-radio-api";
+import type { FrameCodec, FrameDecoder } from "./framing/frame-codec.js";
 import type { UILogger } from "@springfield/ham-radio-utils";
 import type { PortReceiveState } from "./utils/port-receive-residue.js";
 
@@ -161,4 +162,14 @@ export interface ProtocolContext {
    * was active, or overflow past a completed frame.
    */
   portReceiveState?: PortReceiveState;
+
+  frameCodec?: FrameCodec;
+  frameDecoder?: FrameDecoder;
+  sessionToken?: Uint8Array;
+  sessionIdleTimeoutMs?: number;
+  lastAcceptedReplyAt?: number;
+  verifyEnabled?: boolean;
+  sessionInfo?: RadioSessionInfo;
+  pendingOperation?: "readMemory" | "writeMemory";
+  chunksVerified?: number;
 }

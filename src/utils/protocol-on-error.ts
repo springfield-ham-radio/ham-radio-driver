@@ -82,6 +82,7 @@ export const runProtocolOnErrorCleanup = async (context: ProtocolContext, steps:
             send: step.send,
             setBaudRate: step.setBaudRate,
             timeout: step.timeout,
+            framed: step.framed ?? (context.frameCodec !== undefined && step.framed !== false),
           },
           context,
         );

@@ -1,10 +1,13 @@
 import type { RadioByteToken, RadioExpect } from "@springfield/ham-radio-api";
 import type { ProtocolContext } from "../protocol-context.js";
 import { throwIfProtocolCancelled } from "./cancel-guard.js";
-import { extractExpectData, getExpectedLength, matchExpect } from "./expect-matcher.js";
+import { checkFailWhen, extractExpectData, getExpectedLength, matchExpect } from "./expect-matcher.js";
 import { CleanupBudgetExceededError } from "./cleanup-budget-error.js";
+import { readFrameWithResidue } from "../framing/frame-reader.js";
 import { readFixedLengthWithResidue } from "./port-receive-residue.js";
-import { isExpectUntil, parseLiteralByte, resolveSendTokens } from "./token-utils.js";
+import { exchangeUsesFraming } from "./framing-context.js";
+import type { RadioFailWhen } from "@springfield/ham-radio-api";
+import { isExpectPrefix, isExpectUntil, parseLiteralByte, resolveSendTokens } from "./token-utils.js";
 
 export { CleanupBudgetExceededError };
 
@@ -20,6 +23,8 @@ export interface ExchangeConfig {
    * cannot run past the shared onError budget. Normal exchanges leave it unset.
    */
   deadlineAt?: number;
+  framed?: boolean;
+  failWhen?: RadioFailWhen[];
 }
 
 const throwIfBudgetExceeded = (deadlineAt: number | undefined): void => {
@@ -215,9 +220,9 @@ const delayMs = async (milliseconds: number | undefined, deadlineAt?: number): P
 
 export abstract class ProtocolOperationTemplate {
   protected abstract validateConfiguration(config: ExchangeConfig): void;
-  protected abstract handleData(data: Buffer, config: ExchangeConfig, context: ProtocolContext): Uint8Array;
+  protected abstract handleData(data: Buffer, config: ExchangeConfig, context: ProtocolContext, framed: boolean): Uint8Array;
   protected abstract handleError(error: Error, config: ExchangeConfig): void;
-  protected abstract sendData(config: ExchangeConfig, context: ProtocolContext): void | Promise<void>;
+  protected abstract sendData(config: ExchangeConfig, context: ProtocolContext, framed: boolean): void | Promise<void>;
 
   async execute(config: ExchangeConfig, context: ProtocolContext): Promise<Uint8Array> {
     this.validateConfiguration(config);
@@ -233,9 +238,36 @@ export abstract class ProtocolOperationTemplate {
     throwIfBudgetExceeded(config.deadlineAt);
 
     if (config.expect === undefined) {
-      await this.sendData(config, context);
+      await this.sendData(config, context, exchangeUsesFraming(config, context));
       await delayMs(config.delay, config.deadlineAt);
       return new Uint8Array(0);
+    }
+
+    const useFraming = exchangeUsesFraming(config, context);
+
+    if (useFraming && config.expect !== undefined) {
+      if (context.frameDecoder === undefined) {
+        throw new Error("Frame decoder is not initialized");
+      }
+
+      const pending = readFrameWithResidue(
+        context,
+        context.frameDecoder,
+        boundedTimeoutMs(config.timeout, config.deadlineAt),
+        config.description,
+        config.deadlineAt,
+      );
+      void pending.promise.catch(() => undefined);
+
+      try {
+        await this.sendData(config, context, useFraming);
+        await delayMs(config.delay, config.deadlineAt);
+        const decoded = await pending.promise;
+        return this.handleData(Buffer.from(decoded.payload), config, context, useFraming);
+      } catch (error) {
+        pending.cancel();
+        throw error;
+      }
     }
 
     if (isExpectUntil(config.expect)) {
@@ -251,10 +283,10 @@ export abstract class ProtocolOperationTemplate {
       void pending.promise.catch(() => undefined);
 
       try {
-        await this.sendData(config, context);
+        await this.sendData(config, context, false);
         await delayMs(config.delay, config.deadlineAt);
         const payload = await pending.promise;
-        return this.handleData(Buffer.from(payload), config, context);
+        return this.handleData(Buffer.from(payload), config, context, false);
       } catch (error) {
         pending.cancel();
         throw error;
@@ -271,7 +303,7 @@ export abstract class ProtocolOperationTemplate {
     );
     void pending.promise.catch(() => undefined);
 
-    const sendWork = Promise.resolve(this.sendData(config, context))
+    const sendWork = Promise.resolve(this.sendData(config, context, false))
       .then(() => delayMs(config.delay, config.deadlineAt))
       .catch((error: unknown) => {
         pending.release();
@@ -280,7 +312,7 @@ export abstract class ProtocolOperationTemplate {
 
     try {
       const payload = await Promise.all([pending.promise, sendWork]).then(([frame]) => frame);
-      return this.handleData(payload, config, context);
+      return this.handleData(payload, config, context, false);
     } catch (error) {
       pending.release();
       throw error;
@@ -295,7 +327,7 @@ export class SendReceiveOperation extends ProtocolOperationTemplate {
     }
   }
 
-  protected handleData(data: Buffer, config: ExchangeConfig, context: ProtocolContext): Uint8Array {
+  protected handleData(data: Buffer, config: ExchangeConfig, context: ProtocolContext, framed: boolean): Uint8Array {
     context.logger.debug(`Received data: ${data.toString("hex")}`);
 
     const receivedData = new Uint8Array(data);
@@ -306,8 +338,18 @@ export class SendReceiveOperation extends ProtocolOperationTemplate {
       return receivedData;
     }
 
+    checkFailWhen(receivedData, config.failWhen);
+
     if (!matchExpect(data, config.expect, context)) {
       throw new Error(`Invalid response pattern: ${Buffer.from(data).toString("hex")}`);
+    }
+
+    if (framed && Array.isArray(config.expect) && receivedData.length !== getExpectedLength(config.expect, context)) {
+      throw new Error(`Invalid response pattern: reply does not fill payload (${receivedData.length} bytes)`);
+    }
+
+    if (framed && isExpectPrefix(config.expect)) {
+      return receivedData;
     }
 
     return extractExpectData(receivedData, config.expect, context);
@@ -317,15 +359,27 @@ export class SendReceiveOperation extends ProtocolOperationTemplate {
     // Error handling is done in the template method
   }
 
-  protected async sendData(config: ExchangeConfig, context: ProtocolContext): Promise<void> {
+  protected async sendData(config: ExchangeConfig, context: ProtocolContext, framed: boolean): Promise<void> {
     if (config.send === undefined) {
       return;
     }
 
     const bytes = resolveSendTokens(config.send, context);
-    const sendDataArray = new Uint8Array(bytes);
+    let sendDataArray = new Uint8Array(bytes);
+    let wireBytes = sendDataArray;
+
+    if (framed) {
+      if (context.frameCodec === undefined) {
+        throw new Error("Frame codec is not initialized");
+      }
+
+      wireBytes = new Uint8Array(context.frameCodec.encode(sendDataArray));
+      context.variables.set("lastSentFrame", wireBytes);
+      context.frameDecoder?.noteSentFrame?.(wireBytes);
+    }
+
     context.variables.set("lastSentData", sendDataArray);
-    context.logger.debug(`Sending data: ${Buffer.from(sendDataArray).toString("hex")}`);
+    context.logger.debug(`Sending data: ${Buffer.from(wireBytes).toString("hex")}`);
 
     await new Promise<void>((resolve, reject) => {
       let settled = false;
@@ -364,7 +418,7 @@ export class SendReceiveOperation extends ProtocolOperationTemplate {
       }
 
       try {
-        context.port.write(sendDataArray, finish);
+        context.port.write(wireBytes, finish);
       } catch (error) {
         finish(error instanceof Error ? error : new Error(String(error)));
         return;

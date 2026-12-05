@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import type { RadioFraming } from "@springfield/ham-radio-api";
+import { createFrameCodec } from "../../../src/framing/frame-codec.js";
+
+const quanshengFraming: RadioFraming = {
+  layout: [
+    { id: "header", type: "const", bytes: ["0xAB", "0xCD"] },
+    { id: "len", type: "length", size: 2, endianness: "little", counts: ["payload"] },
+    { id: "payload", type: "payload" },
+    { id: "crc", type: "checksum", algorithm: "crc16-xmodem", endianness: "little", covers: ["payload"] },
+    { id: "footer", type: "const", bytes: ["0xDC", "0xBA"] },
+  ],
+  transforms: [
+    {
+      type: "xor",
+      covers: ["payload", "crc"],
+      key: [
+        "0x16",
+        "0x6C",
+        "0x14",
+        "0xE6",
+        "0x2E",
+        "0x91",
+        "0x0D",
+        "0x40",
+        "0x21",
+        "0x35",
+        "0xD5",
+        "0x40",
+        "0x13",
+        "0x03",
+        "0xE9",
+        "0x80",
+      ],
+    },
+  ],
+  decode: { verifyChecksum: false, resync: "header", maxFrameBytes: 256 },
+};
+
+const hex = (string: string): number[] => string.trim().split(/\s+/).map((part) => Number.parseInt(part, 16));
+
+describe("framing/frame-codec", () => {
+  const codec = createFrameCodec(quanshengFraming);
+
+  it("encodes doc vectors", () => {
+    expect([...codec.encode(Uint8Array.from(hex("14 05 04 00 6a 39 57 64")))]).toEqual(hex("AB CD 08 00 02 69 10 E6 44 A8 5A 24 B9 A9 DC BA"));
+    expect([...codec.encode(Uint8Array.from(hex("DD 05 00 00")))]).toEqual(hex("AB CD 04 00 CB 69 14 E6 5B EB DC BA"));
+    expect([...codec.encode(Uint8Array.from(hex("1B 05 08 00 70 0E 60 00 6A 39 57 64")))]).toEqual(
+      hex("AB CD 0C 00 0D 69 1C E6 5E 9F 6D 40 4B 0C 82 24 EA E5 DC BA"),
+    );
+    expect([...codec.encode(Uint8Array.from(hex("1B 05 08 00 00 00 10 00 6A 39 57 64")))]).toEqual(
+      hex("AB CD 0C 00 0D 69 1C E6 2E 91 1D 40 4B 0C 82 24 F2 22 DC BA"),
+    );
+    expect([
+      ...codec.encode(
+        Uint8Array.from(
+          hex("1D 05 18 00 00 00 10 00 6A 39 57 64 60 92 DF 00 00 00 00 00 00 00 00 00 08 00 00 00"),
+        ),
+      ),
+    ]).toEqual(hex("AB CD 1C 00 0B 69 0C E6 2E 91 1D 40 4B 0C 82 24 73 91 36 80 16 6C 14 E6 2E 91 0D 40 29 35 D5 40 17 25 DC BA"));
+  });
+
+  it("decodes the worked reply with verifyChecksum disabled", () => {
+    const decoder = codec.createDecoder();
+    const wire = Uint8Array.from(
+      hex(
+        "AB CD 18 00 0A 69 00 E6 2E 91 1D 40 41 A7 0A 40 13 03 E9 80 16 6C 14 E6 26 91 0D 40 DE CA DC BA",
+      ),
+    );
+    const { frames, error } = decoder.push(wire);
+    expect(error).toBeUndefined();
+    expect(frames).toHaveLength(1);
+    expect([...frames[0]!.payload]).toEqual(
+      hex("1C 05 14 00 00 00 10 00 60 92 DF 00 00 00 00 00 00 00 00 00 08 00 00 00"),
+    );
+  });
+
+  it("rejects replies when verifyChecksum is enabled", () => {
+    const strict = createFrameCodec({ ...quanshengFraming, decode: { verifyChecksum: true, resync: "header" } });
+    const decoder = strict.createDecoder();
+    const wire = Uint8Array.from(
+      hex(
+        "AB CD 18 00 0A 69 00 E6 2E 91 1D 40 41 A7 0A 40 13 03 E9 80 16 6C 14 E6 26 91 0D 40 DE CA DC BA",
+      ),
+    );
+    const { error } = decoder.push(wire);
+    expect(error).toBeDefined();
+  });
+
+  it("streams bytes and keeps leftover residue", () => {
+    const decoder = codec.createDecoder();
+    const wire = Uint8Array.from(hex("AB CD 08 00 02 69 10 E6 44 A8 5A 24 B9 A9 DC BA FF 00"));
+    const first = decoder.push(wire.subarray(0, 1));
+    expect(first.frames).toHaveLength(0);
+    const second = decoder.push(wire.subarray(1));
+    expect(second.frames).toHaveLength(1);
+  });
+});

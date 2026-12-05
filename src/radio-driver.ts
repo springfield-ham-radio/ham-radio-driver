@@ -1,9 +1,12 @@
-import type { Radio, RadioProgressIndicator } from '@springfield/ham-radio-api';
+import type { Radio, RadioProgressIndicator, RadioSessionInfo, RadioWriteOptions } from '@springfield/ham-radio-api';
 import type { ILogLayer } from 'loglayer';
 import { ProtocolInterpreter } from './protocol-interpreter.js';
 import { SerialPort } from 'serialport';
 import type { UILogger } from '@springfield/ham-radio-utils';
 import { SerialLogger, createLoggingSerialPort } from './utils/index.js';
+import { createSessionTokenBytes, defaultRandomBytes } from './utils/session.js';
+import { ensureSession } from './utils/ensure-session.js';
+import type { ProtocolContext } from './protocol-context.js';
 import { join } from 'path';
 import { homedir } from 'os';
 
@@ -33,6 +36,7 @@ export class RadioDriver {
   private logger: ILogLayer;
   private uiLogger?: UILogger;
   private serialLogger?: SerialLogger;
+  private lastSessionInfo?: RadioSessionInfo;
 
   /**
    * Creates a new RadioDriver instance for the specified radio model.
@@ -96,6 +100,14 @@ export class RadioDriver {
    * }
    * ```
    */
+  protected createSessionToken(session: NonNullable<Radio['session']>): Uint8Array {
+    return createSessionTokenBytes(session, defaultRandomBytes);
+  }
+
+  getLastSessionInfo(): RadioSessionInfo | undefined {
+    return this.lastSessionInfo;
+  }
+
   async readRadio(serialPortPath: string, progressIndicator: RadioProgressIndicator): Promise<Uint8Array> {
     let port: SerialPort | undefined = undefined;
 
@@ -156,7 +168,12 @@ export class RadioDriver {
    * }
    * ```
    */
-  async writeRadio(serialPortPath: string, data: Uint8Array, progressIndicator: RadioProgressIndicator): Promise<void> {
+  async writeRadio(
+    serialPortPath: string,
+    data: Uint8Array,
+    progressIndicator: RadioProgressIndicator,
+    options: RadioWriteOptions = {},
+  ): Promise<void> {
     let port: SerialPort | undefined = undefined;
 
     try {
@@ -170,7 +187,7 @@ export class RadioDriver {
       }
 
       this.logger.debug('Starting radio memory write');
-      await this.writeRadioMemory(port, data, progressIndicator);
+      await this.writeRadioMemory(port, data, progressIndicator, options);
       this.logger.debug('Radio memory write completed');
     } finally {
       if (port && port.isOpen) {
@@ -269,7 +286,7 @@ export class RadioDriver {
     const totalSize = Object.values(this.radio.memoryConfig.segments).reduce((sum: number, seg) => sum + (seg.endAddress - seg.startAddress + 1), 0);
     const buffer = new Uint8Array(totalSize);
 
-    const context = {
+    const context: ProtocolContext = {
       bufferOffset: 0,
       logger: this.logger,
       memoryBuffer: buffer,
@@ -278,11 +295,18 @@ export class RadioDriver {
       variables: new Map<string, any>(),
       progressIndicator,
       uiLogger: this.uiLogger,
+      pendingOperation: 'readMemory',
     };
 
+    ensureSession(context, this.radio, (session) => this.createSessionToken(session));
+
     const interpreter = new ProtocolInterpreter(context);
-    await interpreter.executeProtocol(this.radio, 'readMemory', buffer);
-    return buffer;
+    try {
+      await interpreter.executeProtocol(this.radio, 'readMemory', buffer);
+      return buffer;
+    } finally {
+      this.lastSessionInfo = context.sessionInfo;
+    }
   }
 
   /**
@@ -307,8 +331,13 @@ export class RadioDriver {
    * // Memory write operation completed
    * ```
    */
-  private async writeRadioMemory(port: SerialPort, data: Uint8Array, progressIndicator: RadioProgressIndicator): Promise<void> {
-    const context = {
+  private async writeRadioMemory(
+    port: SerialPort,
+    data: Uint8Array,
+    progressIndicator: RadioProgressIndicator,
+    options: RadioWriteOptions,
+  ): Promise<void> {
+    const context: ProtocolContext = {
       bufferOffset: 0,
       logger: this.logger,
       memoryBuffer: data,
@@ -317,10 +346,18 @@ export class RadioDriver {
       variables: new Map<string, any>(),
       progressIndicator,
       uiLogger: this.uiLogger,
+      verifyEnabled: options.verify,
+      pendingOperation: 'writeMemory',
     };
 
+    ensureSession(context, this.radio, (session) => this.createSessionToken(session));
+
     const interpreter = new ProtocolInterpreter(context);
-    await interpreter.executeProtocol(this.radio, 'writeMemory', data);
+    try {
+      await interpreter.executeProtocol(this.radio, 'writeMemory', data);
+    } finally {
+      this.lastSessionInfo = context.sessionInfo;
+    }
   }
 
   /**
