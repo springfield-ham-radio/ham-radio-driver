@@ -3,7 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RadioModelId, type Radio } from "@springfield/ham-radio-api";
 import { ProtocolInterpreter } from "../../../src/protocol-interpreter.js";
 import type { ProtocolContext } from "../../../src/protocol-context.js";
-import { FirmwareMismatchError, KnownFailureReplyError, ReadOnlyDriverError } from "../../../src/errors.js";
+import {
+  FirmwareMismatchError,
+  KnownFailureReplyError,
+  ReadOnlyDriverError,
+  WriteVerifyError,
+} from "../../../src/errors.js";
 import { createFrameCodec } from "../../../src/framing/frame-codec.js";
 import { FakeQuanshengRadio, quanshengFraming } from "../../utils/fake-quansheng-radio.js";
 import { createSessionTokenBytes } from "../../../src/utils/session.js";
@@ -236,6 +241,65 @@ describe("quansheng/transcripts", () => {
     await expect(interpreter.executeProtocol(createQuanshengConfig(), "readMemory", context.memoryBuffer)).rejects.toThrow(
       KnownFailureReplyError,
     );
+  });
+
+  it("skips read-back verify frames when verify is disabled", async () => {
+    const { port, writes } = createLinkedPort(fake);
+    const image = new Uint8Array(512).fill(4);
+    const context = createContext(port, 512);
+    context.sessionToken = Uint8Array.from([0x6a, 0x39, 0x57, 0x64]);
+    context.pendingOperation = "writeMemory";
+    context.verifyEnabled = false;
+
+    const interpreter = new ProtocolInterpreter(context);
+    await interpreter.executeProtocol(createWritableQuanshengConfig(), "writeMemory", image);
+
+    expect(writes.map((wire) => decodePayload(wire)).filter((opcode) => opcode === 0x1b)).toHaveLength(0);
+    expect(context.sessionInfo?.verify).toBeUndefined();
+  });
+
+  it("stops at a corrupted verify read and runs onError", async () => {
+    const orig = fake.handleWire.bind(fake);
+    fake.handleWire = async (bytes, respond) => {
+      await orig(bytes, respond);
+      const frame = createFrameCodec({ ...quanshengFraming, decode: { verifyChecksum: false } }).createDecoder().push(bytes)
+        .frames[0];
+      const payload = frame?.payload;
+      if (payload?.[0] === 0x1d) {
+        const address = payload[4]! | (payload[5]! << 8);
+        if (address === 128) {
+          fake.eeprom[130] ^= 0xff;
+        }
+      }
+    };
+
+    const { port, writes } = createLinkedPort(fake);
+    const image = new Uint8Array(512).fill(6);
+    const context = createContext(port, 512);
+    context.sessionToken = Uint8Array.from([0x6a, 0x39, 0x57, 0x64]);
+    context.pendingOperation = "writeMemory";
+
+    const interpreter = new ProtocolInterpreter(context);
+    await expect(interpreter.executeProtocol(createWritableQuanshengConfig(), "writeMemory", image)).rejects.toThrow(
+      WriteVerifyError,
+    );
+
+    expect(decodePayload(writes.at(-1)!)).toBe(0xdd);
+  });
+
+  it("sends a raw ack when ack.framed is false on a framed read", async () => {
+    const config = createQuanshengConfig();
+    const readStep = (config.readMemory[1] as { read: Record<string, unknown> }).read;
+    readStep.ack = { send: ["0x06"], framed: false };
+
+    const { port, writes } = createLinkedPort(fake);
+    const context = createContext(port, 512);
+    context.sessionToken = Uint8Array.from([0x6a, 0x39, 0x57, 0x64]);
+
+    const interpreter = new ProtocolInterpreter(context);
+    await interpreter.executeProtocol(config, "readMemory", context.memoryBuffer);
+
+    expect(writes.filter((wire) => wire.length === 1 && wire[0] === 0x06)).toHaveLength(4);
   });
 
   it("refuses empty writeMemory", async () => {

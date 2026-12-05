@@ -156,6 +156,10 @@ const validateLayout = (layout: RadioFrameField[]): void => {
   if (payloadCount !== 1) {
     throw new FrameDecodeError("Framing layout must contain exactly one payload field");
   }
+
+  if (!layout.some((field) => field.type === "length")) {
+    throw new FrameDecodeError("Framing layout must contain a length field");
+  }
 };
 
 const countedFieldSize = (
@@ -361,11 +365,7 @@ const createFrameDecoder = (framing: RadioFraming): InternalFrameDecoder => {
             }
           }
         } else {
-          const tail = trailingLayoutBytes(layout, payloadFieldId);
-          if (buffer.length < offset + tail) {
-            return { consumed: 0 };
-          }
-          payloadSize = buffer.length - offset - tail;
+          return { consumed: 0, error: new FrameDecodeError("Framing layout must contain a length field") };
         }
 
         if (offset + payloadSize > buffer.length) {
@@ -451,6 +451,7 @@ const createFrameDecoder = (framing: RadioFraming): InternalFrameDecoder => {
         }
         if (result.frame) {
           frames.push(result.frame);
+          break;
         }
       }
 

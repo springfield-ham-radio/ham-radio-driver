@@ -68,7 +68,7 @@ describe("framing/frame-reader shared residue", () => {
     expect([...frame.payload]).toEqual([...payload]);
   });
 
-  it("reads the next frame from residue after an unframed fixed read", async () => {
+  it("returns the second frame on the next read when two complete frames arrive in one chunk", async () => {
     const codec = createFrameCodec(framing);
     const port = createPort();
     const context = {
@@ -78,16 +78,55 @@ describe("framing/frame-reader shared residue", () => {
       frameDecoder: codec.createDecoder(),
     } as ProtocolContext;
 
-    const payload = hex("15 05 00 00 41");
-    const wire = Uint8Array.from([0x55, ...codec.encode(payload)]);
+    const payload1 = hex("15 05 00 00 41");
+    const payload2 = hex("1c 05 00 00 42");
+    const wire = Uint8Array.from([...codec.encode(payload1), ...codec.encode(payload2)]);
+
+    const pending1 = readFrameWithResidue(context, context.frameDecoder!, 500, "first", undefined);
+    port.emitData(wire);
+    const frame1 = await pending1.promise;
+    expect([...frame1.payload]).toEqual([...payload1]);
+
+    const pending2 = readFrameWithResidue(context, context.frameDecoder!, 500, "second", undefined);
+    const frame2 = await pending2.promise;
+    expect([...frame2.payload]).toEqual([...payload2]);
+  });
+
+  it("does not replay a framed reply after an unframed fixed read installed the tap", async () => {
+    const codec = createFrameCodec(framing);
+    const port = createPort();
+    const context = {
+      port: port as ProtocolContext["port"],
+      logger: { debug() {} },
+      variables: new Map(),
+      frameDecoder: codec.createDecoder(),
+    } as ProtocolContext;
+
+    const payload1 = hex("15 05 00 00 41");
+    const payload2 = hex("1c 05 00 00 42");
+    const wire1 = codec.encode(payload1);
+    const wire2 = codec.encode(payload2);
 
     const fixed = readFixedLengthWithResidue(context, 1, 500, "wake", undefined);
-    port.emitData(wire);
+    port.emitData(Uint8Array.from([0x55]));
     await fixed.promise;
 
-    const pending = readFrameWithResidue(context, context.frameDecoder!, 500, "hello", undefined);
-    const frame = await pending.promise;
+    const pending1 = readFrameWithResidue(context, context.frameDecoder!, 500, "first", undefined);
+    await new Promise((resolve) => setImmediate(resolve));
+    port.emitData(wire1);
+    const frame1 = await pending1.promise;
 
-    expect([...frame.payload]).toEqual([...payload]);
+    const pending2 = readFrameWithResidue(context, context.frameDecoder!, 500, "second", undefined);
+    let settledEarly = false;
+    void pending2.promise.then(() => {
+      settledEarly = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(settledEarly).toBe(false);
+
+    port.emitData(wire2);
+    const frame2 = await pending2.promise;
+    expect([...frame1.payload]).toEqual([...payload1]);
+    expect([...frame2.payload]).toEqual([...payload2]);
   });
 });

@@ -124,6 +124,54 @@ describe("framing/frame-codec", () => {
     expect([...decoded.frames[0]!.payload]).toEqual([1, 2, 3]);
   });
 
+  it("rejects layouts without a length field", () => {
+    expect(() =>
+      createFrameCodec({
+        layout: [
+          { id: "header", type: "const", bytes: ["0x57"] },
+          { id: "payload", type: "payload" },
+          { id: "sum", type: "checksum", algorithm: "sum8", covers: ["payload"] },
+        ],
+      } as RadioFraming),
+    ).toThrow(/length field/);
+  });
+
+  it("returns only one frame per push so a second frame stays buffered", () => {
+    const decoder = codec.createDecoder();
+    const payload1 = hex("14 05 04 00 6a 39 57 64");
+    const payload2 = hex("dd 05 00 00");
+    const wire = Uint8Array.from([...codec.encode(Uint8Array.from(payload1)), ...codec.encode(Uint8Array.from(payload2))]);
+    const first = decoder.push(wire);
+    expect(first.frames).toHaveLength(1);
+    expect([...first.frames[0]!.payload]).toEqual(payload1);
+    const second = decoder.push(new Uint8Array(0));
+    expect(second.frames).toHaveLength(1);
+    expect([...second.frames[0]!.payload]).toEqual(payload2);
+  });
+
+  it("rejects oversized declared lengths before waiting for the full frame", () => {
+    const strict = createFrameCodec({ ...quanshengFraming, decode: { verifyChecksum: false, resync: "header", maxFrameBytes: 32 } });
+    const decoder = strict.createDecoder();
+    const started = Date.now();
+    const { frames, error } = decoder.push(Uint8Array.from(hex("AB CD FF 7F")));
+    const elapsed = Date.now() - started;
+    expect(frames).toHaveLength(0);
+    expect(error).toBeUndefined();
+    expect(elapsed).toBeLessThan(50);
+  });
+
+  it("discards an echoed wire frame when discardEcho is enabled", () => {
+    const echoCodec = createFrameCodec({ ...quanshengFraming, decode: { verifyChecksum: false, discardEcho: true, resync: "header" } });
+    const decoder = echoCodec.createDecoder() as ReturnType<typeof echoCodec.createDecoder> & { noteSentFrame: (f: Uint8Array) => void };
+    const payload = Uint8Array.from(hex("14 05 04 00 6a 39 57 64"));
+    const wire = echoCodec.encode(payload);
+    decoder.noteSentFrame(wire);
+    const { frames } = decoder.push(wire);
+    expect(frames).toHaveLength(0);
+    const echoed = decoder.push(Uint8Array.from(hex("15 05 00 00")));
+    expect(echoed.frames).toHaveLength(0);
+  });
+
   it("honours checksum endianness on encode", () => {
     const bigEndian: RadioFraming = {
       layout: [
