@@ -1,3 +1,13 @@
+## [3.9.0](https://github.com/springfield-ham-radio/ham-radio-driver/compare/v3.8.2...v3.9.0) (2026-12-05)
+
+### Features
+
+* **protocol:** add framing layer, typed placeholders and firmware gate ([#56](https://github.com/springfield-ham-radio/ham-radio-driver/issues/56)) ([67fb75b](https://github.com/springfield-ham-radio/ham-radio-driver/commit/67fb75bdb3a2c694a1d05fff2cbb37ed7f631d73))
+
+### Bug Fixes
+
+* **deps:** bump the production-npm group with 2 updates ([#54](https://github.com/springfield-ham-radio/ham-radio-driver/issues/54)) ([8365ed9](https://github.com/springfield-ham-radio/ham-radio-driver/commit/8365ed9e2f595ecedde89a08dbf998e71b689e8d))
+
 ## [3.8.2](https://github.com/springfield-ham-radio/ham-radio-driver/compare/v3.8.1...v3.8.2) (2026-11-24)
 
 ### Bug Fixes
