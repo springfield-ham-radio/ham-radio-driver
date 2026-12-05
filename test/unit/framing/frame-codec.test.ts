@@ -94,5 +94,46 @@ describe("framing/frame-codec", () => {
     expect(first.frames).toHaveLength(0);
     const second = decoder.push(wire.subarray(1));
     expect(second.frames).toHaveLength(1);
+    expect([...decoder.takePendingBytes()]).toEqual(hex("FF 00"));
+  });
+
+  it("resyncs after a bad footer and decodes the following frame", () => {
+    const decoder = codec.createDecoder();
+    const good = Uint8Array.from(hex("AB CD 08 00 02 69 10 E6 44 A8 5A 24 B9 A9 DC BA"));
+    const bad = Uint8Array.from(good);
+    bad[bad.length - 1] = 0x00;
+    const pushed = decoder.push(Uint8Array.from([...bad, ...good]));
+    expect(pushed.error).toBeUndefined();
+    expect(pushed.frames).toHaveLength(1);
+  });
+
+  it("supports alternate payload field ids and length counts on encode/decode", () => {
+    const custom: RadioFraming = {
+      layout: [
+        { id: "header", type: "const", bytes: ["0xAA"] },
+        { id: "len", type: "length", size: 1, counts: ["len", "body", "tail"] },
+        { id: "body", type: "payload" },
+        { id: "tail", type: "const", bytes: ["0x55"] },
+      ],
+      decode: { verifyChecksum: false },
+    };
+    const customCodec = createFrameCodec(custom);
+    const wire = customCodec.encode(Uint8Array.from([0x01, 0x02, 0x03]));
+    const decoded = customCodec.createDecoder().push(wire);
+    expect(decoded.error).toBeUndefined();
+    expect([...decoded.frames[0]!.payload]).toEqual([1, 2, 3]);
+  });
+
+  it("honours checksum endianness on encode", () => {
+    const bigEndian: RadioFraming = {
+      layout: [
+        { id: "h", type: "const", bytes: ["0xAA"] },
+        { id: "len", type: "length", size: 1, counts: ["payload"] },
+        { id: "payload", type: "payload" },
+        { id: "crc", type: "checksum", algorithm: "crc16-xmodem", endianness: "big", covers: ["payload"] },
+      ],
+    };
+    const encoded = createFrameCodec(bigEndian).encode(new TextEncoder().encode("123456789"));
+    expect([...encoded.slice(-2)]).toEqual([0x31, 0xc3]);
   });
 });

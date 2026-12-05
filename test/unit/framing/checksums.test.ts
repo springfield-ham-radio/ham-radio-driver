@@ -14,6 +14,8 @@ describe("framing/checksums", () => {
     expect(crcRocksoft(catalogue, resolveCrcParameters("crc16-arc")!)).toBe(0xbb3d);
     expect(crcRocksoft(catalogue, resolveCrcParameters("crc8-smbus")!)).toBe(0xf4);
     expect(computeChecksum(catalogue, "sum8")[0]).toBe(0xdd);
+    expect(computeChecksum(catalogue, { sum8: { complement: "ones" } })[0]).toBe(0x22);
+    expect(computeChecksum(catalogue, { sum8: { complement: "twos" } })[0]).toBe(0x23);
     expect(computeChecksum(catalogue, "xor8")[0]).toBe(0x31);
   });
 

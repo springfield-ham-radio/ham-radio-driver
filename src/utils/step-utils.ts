@@ -1,6 +1,6 @@
 import type { ProtocolContext } from "../protocol-context.js";
 import type { RadioByteToken, RadioExpect, RadioFailWhen, RadioRetry } from "@springfield/ham-radio-api";
-import { ProgrammingModeIdleError } from "../errors.js";
+import { FrameDecodeError, ProgrammingModeIdleError } from "../errors.js";
 import { throwIfProtocolCancelled } from "./cancel-guard.js";
 import { SendReceiveOperation, type ExchangeConfig } from "./protocol-operations.js";
 import { extractExpectData } from "./expect-matcher.js";
@@ -13,7 +13,9 @@ export const extractDataFromResponse = (data: Uint8Array, expect: RadioExpect, c
 const isTimeoutError = (error: unknown): boolean => error instanceof Error && error.message.includes("Timeout waiting for");
 
 const isMismatchError = (error: unknown): boolean =>
-  error instanceof Error && (error.message.includes("Invalid response pattern") || error.message.includes("does not fill payload"));
+  error instanceof FrameDecodeError ||
+  (error instanceof Error &&
+    (error.message.includes("Invalid response pattern") || error.message.includes("does not fill payload")));
 
 const shouldRetry = (error: unknown, retry: RadioRetry | undefined): boolean => {
   if (!retry) {
@@ -65,6 +67,7 @@ export const executeExchange = async (
       throwIfProtocolCancelled(context, "Protocol operation was cancelled");
       if (attempt > 1) {
         clearReceiveResidue(context);
+        context.frameDecoder?.reset();
         if (config.retry?.delayMs) {
           await wait(config.retry.delayMs);
           throwIfProtocolCancelled(context, "Protocol operation was cancelled");

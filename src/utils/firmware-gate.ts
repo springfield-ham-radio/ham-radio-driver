@@ -1,7 +1,7 @@
 import type { RadioFirmwareMatch, RadioFirmwareRule } from "@springfield/ham-radio-api";
 import satisfies from "semver/functions/satisfies.js";
 import valid from "semver/functions/valid.js";
-import { FirmwareCaptureMissingError, FirmwareMismatchError } from "../errors.js";
+import { FirmwareCaptureMissingError } from "../errors.js";
 
 export type FirmwareGateResult =
   | { action: "pass"; matched: true; value?: string }
@@ -76,15 +76,10 @@ export const evaluateFirmwareGate = (
     return { action: "pass", matched: true, value };
   }
 
-  const readAction = rule.onMismatch?.read ?? (operation === "readMemory" ? "warn" : "allow");
-  const writeAction = rule.onMismatch?.write ?? "refuse";
-  const action = operation === "writeMemory" ? writeAction : readAction;
-
-  if (action === "refuse") {
-    const template = rule.message ?? `Firmware mismatch for ${rule.label}`;
-    const message = template.replace("{value}", value ?? "(unknown)");
-    throw new FirmwareMismatchError(message, value, rule.label);
+  if (operation === "writeMemory") {
+    return { action: "refuse", matched: false, value };
   }
 
-  return { action: action as "allow" | "warn", matched: false, value };
+  const readAction = rule.onMismatch?.read ?? "warn";
+  return { action: readAction, matched: false, value };
 };

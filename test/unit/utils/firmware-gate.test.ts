@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { evaluateFirmwareGate, matchFirmwareValue } from "../../../src/utils/firmware-gate.js";
-import { FirmwareCaptureMissingError, FirmwareMismatchError } from "../../../src/errors.js";
+import { FirmwareCaptureMissingError } from "../../../src/errors.js";
 
 describe("firmware-gate", () => {
   it("matches prefix, exact and regex semver", () => {
@@ -20,14 +20,13 @@ describe("firmware-gate", () => {
     expect(result.action).toBe("warn");
   });
 
-  it("refuses write mismatch", () => {
-    expect(() =>
-      evaluateFirmwareGate(
-        { variable: "firmwareVersion", label: "Stock", match: { prefix: "k5_2.01." }, onMismatch: { write: "refuse" } },
-        { firmwareVersion: "EGZUMER v0.22" },
-        "writeMemory",
-      ),
-    ).toThrow(FirmwareMismatchError);
+  it("refuses write mismatch regardless of read policy", () => {
+    const result = evaluateFirmwareGate(
+      { variable: "firmwareVersion", label: "Stock", match: { prefix: "k5_2.01." }, onMismatch: { read: "allow" } },
+      { firmwareVersion: "EGZUMER v0.22" },
+      "writeMemory",
+    );
+    expect(result).toEqual({ matched: false, action: "refuse", value: "EGZUMER v0.22" });
   });
 
   it("requires a captured variable", () => {

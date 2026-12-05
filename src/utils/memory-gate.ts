@@ -1,5 +1,6 @@
 import type { Radio, RadioProtocolStep } from "@springfield/ham-radio-api";
 import type { ProtocolContext } from "../protocol-context.js";
+import { FirmwareMismatchError } from "../errors.js";
 import { evaluateFirmwareGate } from "./firmware-gate.js";
 import { findFirstMemoryStepIndex } from "./ensure-session.js";
 
@@ -37,4 +38,16 @@ export const runFirmwareGateIfNeeded = (
       action: result.matched ? "pass" : result.action,
     },
   };
+
+  if (!result.matched && result.action === "warn") {
+    context.logger.warn(
+      `Firmware mismatch on read: detected "${result.value ?? "(unknown)"}", expected ${radio.firmware.label}`,
+    );
+  }
+
+  if (!result.matched && result.action === "refuse") {
+    const template = radio.firmware.message ?? `Firmware mismatch for ${radio.firmware.label}`;
+    const message = template.replace("{value}", result.value ?? "(unknown)");
+    throw new FirmwareMismatchError(message, result.value, radio.firmware.label);
+  }
 };

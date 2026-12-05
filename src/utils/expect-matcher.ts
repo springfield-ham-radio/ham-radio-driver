@@ -66,7 +66,7 @@ export const getExpectedLength = (expect: RadioExpect, context: ProtocolContext)
       continue;
     }
 
-  if (token === "$length") {
+    if (token === "$length" || token === "$chunkSize") {
       length += 1;
       continue;
     }
@@ -160,7 +160,12 @@ export const matchExpect = (data: Buffer, expect: RadioExpect, context: Protocol
       continue;
     }
 
-    if (typeof token === "string" && token.startsWith("$") && parsePlaceholderToken(token)?.kind === "integer") {
+    if (
+      typeof token === "string" &&
+      token !== "$length" &&
+      token !== "$chunkSize" &&
+      parsePlaceholderToken(token)?.kind === "integer"
+    ) {
       const expectedBytes = resolveExpectIntegerBytes(token, context);
       if (!bytesEqual(data, offset, expectedBytes)) {
         return false;
@@ -226,11 +231,19 @@ export const extractExpectData = (data: Uint8Array, expect: RadioExpect, context
     if (typeof token === "string" && token.startsWith("$length") && token.includes(":")) {
       dataLength = readTypedLengthFromData(token, data, offset);
       offset += getTokenWidth(token, context);
-    } else if (token === "$address" || token === "$block" || (typeof token === "string" && token.startsWith("$"))) {
-      offset += getTokenWidth(token, context);
     } else if (token === "$length") {
       dataLength = data[offset] ?? dataLength;
       offset += 1;
+    } else if (token === "$chunkSize") {
+      offset += 1;
+    } else if (token === "$address" || token === "$block") {
+      offset += context.memoryConfig.addressSize;
+    } else if (
+      typeof token === "string" &&
+      token.startsWith("$") &&
+      parsePlaceholderToken(token)?.kind === "integer"
+    ) {
+      offset += getTokenWidth(token, context);
     } else {
       offset += 1;
     }

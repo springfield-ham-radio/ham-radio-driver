@@ -41,6 +41,28 @@ const replyCodec = createFrameCodec({ ...quanshengFraming, decode: { ...quanshen
 
 const readU16le = (bytes: Uint8Array, offset: number): number => bytes[offset]! | (bytes[offset + 1]! << 8);
 
+const sessionTokenFromPayload = (payload: Uint8Array): Uint8Array | undefined => {
+  if (payload[0] === 0x1d && payload.length >= 12) {
+    return payload.slice(8, 12);
+  }
+
+  if (payload.length >= 4) {
+    return payload.slice(-4);
+  }
+
+  return undefined;
+};
+
+const fillSeededEeprom = (size: number): Uint8Array => {
+  const out = new Uint8Array(size);
+  let seed = 0x9e3779b9;
+  for (let index = 0; index < size; index++) {
+    seed = (seed * 1_664_525 + 1_013_904_223) >>> 0;
+    out[index] = seed & 0xff;
+  }
+  return out;
+};
+
 export class FakeQuanshengRadio {
   readonly eeprom: Uint8Array;
   sessionToken: Uint8Array | undefined;
@@ -49,9 +71,7 @@ export class FakeQuanshengRadio {
   failWhenMode = false;
 
   constructor(size = 8192, firmwareVersion = "k5_2.01.23") {
-    this.eeprom = new Uint8Array(size);
-    crypto.getRandomValues(this.eeprom);
-    // protected ranges left as random
+    this.eeprom = fillSeededEeprom(size);
     this.firmwareVersion = firmwareVersion;
   }
 
@@ -78,8 +98,8 @@ export class FakeQuanshengRadio {
         continue;
       }
 
-      const token = payload.slice(-4);
-      if (this.sessionToken && !token.every((byte, index) => byte === this.sessionToken![index])) {
+      const token = sessionTokenFromPayload(payload);
+      if (this.sessionToken && token && !token.every((byte, index) => byte === this.sessionToken![index])) {
         continue;
       }
 

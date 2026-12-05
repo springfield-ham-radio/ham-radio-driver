@@ -197,7 +197,14 @@ export class ReadExecutor implements StepExecutor {
         const ackExpectsReply = params.ack.expect !== undefined;
 
         try {
-          await executeExchange({ ...params.ack, retry: params.retry, framed: params.framed }, params.context);
+          await executeExchange(
+            {
+              ...params.ack,
+              retry: params.retry,
+              framed: params.ack.framed !== undefined ? params.ack.framed : params.framed,
+            },
+            params.context,
+          );
           endSent = params.context.variables.get("lastSentData");
           endReceived = params.context.variables.get("lastReceivedData");
           params.readResume.prefixNext = shouldPrefixNextAfterAck(params.context, params.ready, ackExpectsReply);

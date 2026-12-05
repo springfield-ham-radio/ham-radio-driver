@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RadioModelId, type Radio } from "@springfield/ham-radio-api";
 import { ProtocolInterpreter } from "../../../src/protocol-interpreter.js";
 import type { ProtocolContext } from "../../../src/protocol-context.js";
-import { ReadOnlyDriverError, KnownFailureReplyError } from "../../../src/errors.js";
+import { FirmwareMismatchError, KnownFailureReplyError, ReadOnlyDriverError } from "../../../src/errors.js";
+import { createFrameCodec } from "../../../src/framing/frame-codec.js";
 import { FakeQuanshengRadio, quanshengFraming } from "../../utils/fake-quansheng-radio.js";
 import { createSessionTokenBytes } from "../../../src/utils/session.js";
 
@@ -65,6 +66,40 @@ function createQuanshengConfig(overrides: Partial<Radio> = {}): Radio {
     ...overrides,
   };
 }
+
+function createWritableQuanshengConfig(): Radio {
+  return createQuanshengConfig({
+    writeMemory: [
+      {
+        send: ["0x14", "0x05", "0x04", "0x00", "$session"],
+        expect: { prefix: ["0x15", "0x05"] },
+        extract: { firmwareVersion: { offset: 4, length: 16, type: "ascii", trim: "nul" } },
+        timeout: 1000,
+      },
+      {
+        write: {
+          segments: ["eeprom"],
+          alignment: 8,
+          send: ["0x1D", "0x05", "$length:u16le+8", "$address", "$length", "0x01", "$session", "$data"],
+          expect: ["0x1E", "0x05", "0x02", "0x00", "$address"],
+          timeout: 1000,
+          verify: {
+            send: ["0x1B", "0x05", "0x08", "0x00", "$address", "$length", "0x00", "$session"],
+            expect: ["0x1C", "0x05", "$length:u16le+4", "$address", "$length", "0x00", "$data"],
+            timeout: 1000,
+          },
+        },
+      },
+      { send: ["0xDD", "0x05", "0x00", "0x00"], timeout: 1000 },
+    ],
+    onError: { writeMemory: [{ send: ["0xDD", "0x05", "0x00", "0x00"] }] },
+  });
+}
+
+const decodePayload = (wire: Uint8Array): number | undefined =>
+  createFrameCodec({ ...quanshengFraming, decode: { ...quanshengFraming.decode, verifyChecksum: false } })
+    .createDecoder()
+    .push(wire).frames[0]?.payload[0];
 
 function createLinkedPort(fake: FakeQuanshengRadio) {
   const writes: Uint8Array[] = [];
@@ -136,6 +171,59 @@ describe("quansheng/transcripts", () => {
 
     expect(context.sessionInfo?.firmware?.matched).toBe(false);
     expect(context.sessionInfo?.firmware?.action).toBe("warn");
+    expect(context.logger.warn).toHaveBeenCalled();
+  });
+
+  it("writes EEPROM on stock firmware and reboots last", async () => {
+    const { port, writes } = createLinkedPort(fake);
+    const image = Uint8Array.from({ length: 512 }, (_, index) => (index * 3 + 7) & 0xff);
+    const context = createContext(port, 512);
+    context.sessionToken = Uint8Array.from([0x6a, 0x39, 0x57, 0x64]);
+    context.pendingOperation = "writeMemory";
+
+    const interpreter = new ProtocolInterpreter(context);
+    await interpreter.executeProtocol(createWritableQuanshengConfig(), "writeMemory", image);
+
+    expect(fake.eeprom).toEqual(image);
+    expect(decodePayload(writes.at(-1)!)).toBe(0xdd);
+    expect(writes.map((wire) => decodePayload(wire)).filter((opcode) => opcode === 0x1d)).toHaveLength(4);
+    expect(context.sessionInfo?.verify).toEqual({ enabled: true, chunksVerified: 4 });
+  });
+
+  it("refuses a write before memory frames and records firmware info", async () => {
+    fake.firmwareVersion = "EGZUMER v0.22";
+    const { port, writes } = createLinkedPort(fake);
+    const image = new Uint8Array(512).fill(9);
+    const context = createContext(port, 512);
+    context.sessionToken = Uint8Array.from([0x6a, 0x39, 0x57, 0x64]);
+    context.pendingOperation = "writeMemory";
+
+    const interpreter = new ProtocolInterpreter(context);
+    await expect(interpreter.executeProtocol(createWritableQuanshengConfig(), "writeMemory", image)).rejects.toThrow(
+      FirmwareMismatchError,
+    );
+
+    expect(writes.map((wire) => decodePayload(wire)).includes(0x1d)).toBe(false);
+    expect(context.sessionInfo?.firmware).toEqual({
+      variable: "firmwareVersion",
+      value: "EGZUMER v0.22",
+      label: "Quansheng stock firmware 2.01.x",
+      matched: false,
+      action: "refuse",
+    });
+  });
+
+  it("retries a dropped hello before the read loop", async () => {
+    fake.failHelloFirst = true;
+    const { port, writes } = createLinkedPort(fake);
+    const context = createContext(port, 512);
+    context.sessionToken = Uint8Array.from([0x6a, 0x39, 0x57, 0x64]);
+
+    const interpreter = new ProtocolInterpreter(context);
+    await interpreter.executeProtocol(createQuanshengConfig(), "readMemory", context.memoryBuffer);
+
+    expect(writes.map((wire) => decodePayload(wire)).filter((opcode) => opcode === 0x14)).toHaveLength(2);
+    expect(context.memoryBuffer).toEqual(fake.eeprom);
   });
 
   it("surfaces failWhen bootloader replies", async () => {

@@ -17,6 +17,7 @@ export interface DecodedFrame {
 export interface FrameDecoder {
   push(bytes: Uint8Array): { frames: DecodedFrame[]; error?: FrameDecodeError };
   reset(): void;
+  takePendingBytes(): Uint8Array;
   noteSentFrame?(frame: Uint8Array): void;
 }
 
@@ -53,19 +54,82 @@ const decodeLength = (bytes: Uint8Array, size: number, endianness: "little" | "b
   return value;
 };
 
-const fieldEncodedSize = (field: RadioFrameField, fields: Map<string, Uint8Array>): number => {
+const fieldEncodedSize = (field: RadioFrameField, fields: Map<string, Uint8Array>, payloadBytes = 0): number => {
   switch (field.type) {
     case "const":
       return field.bytes.length;
     case "length":
       return field.size;
     case "payload":
-      return fields.get("payload")?.length ?? 0;
+      return fields.get(field.id)?.length ?? payloadBytes;
     case "checksum":
       return checksumByteSize(field.algorithm);
     default:
       return 0;
   }
+};
+
+const findPayloadField = (layout: RadioFrameField[]): Extract<RadioFrameField, { type: "payload" }> => {
+  const field = layout.find((entry): entry is Extract<RadioFrameField, { type: "payload" }> => entry.type === "payload");
+  if (!field) {
+    throw new FrameDecodeError("Framing layout must contain exactly one payload field");
+  }
+  return field;
+};
+
+const orderChecksumBytes = (checksum: Uint8Array, endianness: "little" | "big" | undefined): Uint8Array => {
+  if (endianness !== "big" || checksum.length <= 1) {
+    return checksum;
+  }
+
+  return Uint8Array.from(checksum).reverse();
+};
+
+const trailingLayoutBytes = (layout: RadioFrameField[], afterPayloadFieldId: string): number => {
+  const start = layout.findIndex((field) => field.id === afterPayloadFieldId);
+  if (start < 0) {
+    return 0;
+  }
+
+  let size = 0;
+  for (let index = start + 1; index < layout.length; index++) {
+    size += fieldEncodedSize(layout[index]!, new Map());
+  }
+  return size;
+};
+
+const payloadSizeFromLength = (
+  lengthField: Extract<RadioFrameField, { type: "length" }>,
+  layout: RadioFrameField[],
+  fields: Map<string, Uint8Array>,
+  payloadFieldId: string,
+): number => {
+  const lengthValue = decodeLength(
+    fields.get(lengthField.id) ?? new Uint8Array(),
+    lengthField.size,
+    lengthField.endianness ?? "little",
+  );
+  let fixed = lengthField.adjust ?? 0;
+
+  for (const id of lengthField.counts) {
+    if (id === payloadFieldId) {
+      continue;
+    }
+
+    if (id === lengthField.id) {
+      fixed += lengthField.size;
+      continue;
+    }
+
+    const counted = layout.find((entry) => entry.id === id);
+    if (!counted) {
+      continue;
+    }
+
+    fixed += fields.get(id)?.length ?? fieldEncodedSize(counted, fields);
+  }
+
+  return lengthValue - fixed;
 };
 
 const validateLayout = (layout: RadioFrameField[]): void => {
@@ -94,14 +158,36 @@ const validateLayout = (layout: RadioFrameField[]): void => {
   }
 };
 
-const computeLengthValue = (field: Extract<RadioFrameField, { type: "length" }>, fields: Map<string, Uint8Array>): number => {
+const countedFieldSize = (
+  id: string,
+  layout: RadioFrameField[],
+  fields: Map<string, Uint8Array>,
+): number => {
+  const bytes = fields.get(id);
+  if (bytes) {
+    return bytes.length;
+  }
+
+  const field = layout.find((entry) => entry.id === id);
+  if (!field) {
+    return 0;
+  }
+
+  return fieldEncodedSize(field, fields);
+};
+
+const computeLengthValue = (
+  field: Extract<RadioFrameField, { type: "length" }>,
+  layout: RadioFrameField[],
+  fields: Map<string, Uint8Array>,
+): number => {
   let sum = field.adjust ?? 0;
   for (const id of field.counts) {
     if (id === field.id) {
       sum += field.size;
       continue;
     }
-    sum += fields.get(id)?.length ?? 0;
+    sum += countedFieldSize(id, layout, fields);
   }
   return sum;
 };
@@ -138,18 +224,23 @@ const assembleFrame = (layout: RadioFrameField[], fields: Map<string, Uint8Array
 };
 
 const buildCleartextFields = (layout: RadioFrameField[], payload: Uint8Array): Map<string, Uint8Array> => {
+  const payloadField = findPayloadField(layout);
   const fields = new Map<string, Uint8Array>();
-  fields.set("payload", new Uint8Array(payload));
+  fields.set(payloadField.id, new Uint8Array(payload));
 
   for (const field of layout) {
     if (field.type === "const") {
       fields.set(field.id, resolveConstBytes(field.bytes));
-    } else if (field.type === "length") {
-      const value = computeLengthValue(field, fields);
+    }
+  }
+
+  for (const field of layout) {
+    if (field.type === "length") {
+      const value = computeLengthValue(field, layout, fields);
       fields.set(field.id, encodeLength(value, field.size, field.endianness ?? "little"));
     } else if (field.type === "checksum") {
       const covered = concatCovers(layout, fields, field.covers);
-      const checksum = computeChecksum(covered, field.algorithm);
+      const checksum = orderChecksumBytes(computeChecksum(covered, field.algorithm), field.endianness);
       fields.set(field.id, checksum);
     }
   }
@@ -190,6 +281,9 @@ type InternalFrameDecoder = FrameDecoder & { noteSentFrame(frame: Uint8Array): v
 
 const createFrameDecoder = (framing: RadioFraming): InternalFrameDecoder => {
   const { layout, transforms, decode } = framing;
+  const payloadField = findPayloadField(layout);
+  const payloadFieldId = payloadField.id;
+  const lengthField = layout.find((entry): entry is Extract<RadioFrameField, { type: "length" }> => entry.type === "length");
   const verifyChecksum = decode?.verifyChecksum !== false;
   const resync = decode?.resync ?? "header";
   const maxFrameBytes = decode?.maxFrameBytes;
@@ -198,6 +292,7 @@ const createFrameDecoder = (framing: RadioFraming): InternalFrameDecoder => {
   let lastSentFrame: Uint8Array | undefined;
 
   const discardEcho = decode?.discardEcho === true;
+  const transformCovers = transforms?.[0]?.covers ?? [payloadFieldId];
 
   const tryParseFrame = (): { frame?: DecodedFrame; error?: FrameDecodeError; consumed: number } => {
     if (buffer.length === 0) {
@@ -228,7 +323,7 @@ const createFrameDecoder = (framing: RadioFraming): InternalFrameDecoder => {
         }
         const actual = buffer.subarray(offset, offset + expected.length);
         if (!bytesEqual(actual, expected)) {
-          if (resync === "header" && header && field === layout[0]) {
+          if (resync === "header" && header) {
             buffer = buffer.subarray(1);
             return tryParseFrame();
           }
@@ -244,10 +339,35 @@ const createFrameDecoder = (framing: RadioFraming): InternalFrameDecoder => {
         fields.set(field.id, new Uint8Array(raw));
         offset += field.size;
       } else if (field.type === "payload") {
-        const lengthField = layout.find((entry): entry is Extract<RadioFrameField, { type: "length" }> => entry.type === "length");
-        const payloadSize = lengthField
-          ? decodeLength(fields.get(lengthField.id) ?? new Uint8Array(), lengthField.size, lengthField.endianness ?? "little")
-          : 0;
+        let payloadSize = 0;
+        if (lengthField) {
+          payloadSize = payloadSizeFromLength(lengthField, layout, fields, payloadFieldId);
+          if (payloadSize < 0) {
+            if (resync === "header" && header) {
+              buffer = buffer.subarray(1);
+              return tryParseFrame();
+            }
+            return { consumed: 0, error: new FrameDecodeError("Invalid payload length") };
+          }
+
+          if (maxFrameBytes !== undefined) {
+            const projected = offset + payloadSize + trailingLayoutBytes(layout, payloadFieldId);
+            if (projected > maxFrameBytes) {
+              if (resync === "header" && header) {
+                buffer = buffer.subarray(1);
+                return tryParseFrame();
+              }
+              return { consumed: 0, error: new FrameDecodeError(`Frame exceeds maxFrameBytes (${maxFrameBytes})`) };
+            }
+          }
+        } else {
+          const tail = trailingLayoutBytes(layout, payloadFieldId);
+          if (buffer.length < offset + tail) {
+            return { consumed: 0 };
+          }
+          payloadSize = buffer.length - offset - tail;
+        }
+
         if (offset + payloadSize > buffer.length) {
           return { consumed: 0 };
         }
@@ -265,11 +385,14 @@ const createFrameDecoder = (framing: RadioFraming): InternalFrameDecoder => {
 
     const raw = buffer.subarray(0, offset);
     if (maxFrameBytes !== undefined && raw.length > maxFrameBytes) {
-      buffer = buffer.subarray(1);
+      if (resync === "header" && header) {
+        buffer = buffer.subarray(1);
+        return tryParseFrame();
+      }
       return { consumed: 0, error: new FrameDecodeError(`Frame exceeds maxFrameBytes (${maxFrameBytes})`) };
     }
 
-    const frameOffset = cleartextBytesBeforeCovers(layout, transforms?.[0]?.covers ?? ["payload"], fields);
+    const frameOffset = cleartextBytesBeforeCovers(layout, transformCovers, fields);
     applyTransformsDecode(fields, transforms, frameOffset);
 
     for (const field of layout) {
@@ -277,7 +400,10 @@ const createFrameDecoder = (framing: RadioFraming): InternalFrameDecoder => {
         continue;
       }
 
-      const expected = computeChecksum(concatCovers(layout, fields, field.covers), field.algorithm);
+      const expected = orderChecksumBytes(
+        computeChecksum(concatCovers(layout, fields, field.covers), field.algorithm),
+        field.endianness,
+      );
       const actual = fields.get(field.id);
       if (!actual || !bytesEqual(actual, expected)) {
         if (!verifyChecksum) {
@@ -288,7 +414,7 @@ const createFrameDecoder = (framing: RadioFraming): InternalFrameDecoder => {
       }
     }
 
-    const payload = fields.get("payload");
+    const payload = fields.get(payloadFieldId);
     if (!payload) {
       return { consumed: 0, error: new FrameDecodeError("Decoded frame has no payload") };
     }
@@ -305,6 +431,11 @@ const createFrameDecoder = (framing: RadioFraming): InternalFrameDecoder => {
   return {
     reset: () => {
       buffer = new Uint8Array(0);
+    },
+    takePendingBytes: () => {
+      const pending = buffer;
+      buffer = new Uint8Array(0);
+      return new Uint8Array(pending);
     },
     push: (bytes: Uint8Array): { frames: DecodedFrame[]; error?: FrameDecodeError } => {
       buffer = append(buffer, new Uint8Array(bytes));
@@ -362,7 +493,8 @@ export const createFrameCodec = (framing: RadioFraming): FrameCodec => {
   return {
     encode: (payload: Uint8Array): Uint8Array => {
       const fields = buildCleartextFields(framing.layout, payload);
-      const covers = framing.transforms?.[0]?.covers ?? ["payload"];
+      const payloadFieldId = findPayloadField(framing.layout).id;
+      const covers = framing.transforms?.[0]?.covers ?? [payloadFieldId];
       const frameOffset = cleartextBytesBeforeCovers(framing.layout, covers, fields);
       applyTransformsEncode(fields, framing.transforms, frameOffset);
 
