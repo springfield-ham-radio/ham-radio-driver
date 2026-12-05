@@ -3,7 +3,7 @@ import type { ProtocolContext } from "../protocol-context.js";
 import { throwIfProtocolCancelled } from "./cancel-guard.js";
 import { checkFailWhen, extractExpectData, getExpectedLength, matchExpect } from "./expect-matcher.js";
 import { CleanupBudgetExceededError } from "./cleanup-budget-error.js";
-import { readFrameWithResidue } from "../framing/frame-reader.js";
+import { clearReceiveResidue, readFrameWithResidue } from "../framing/frame-reader.js";
 import { readFixedLengthWithResidue } from "./port-receive-residue.js";
 import { exchangeUsesFraming } from "./framing-context.js";
 import type { RadioFailWhen } from "@springfield/ham-radio-api";
@@ -238,7 +238,12 @@ export abstract class ProtocolOperationTemplate {
     throwIfBudgetExceeded(config.deadlineAt);
 
     if (config.expect === undefined) {
-      await this.sendData(config, context, exchangeUsesFraming(config, context));
+      const sendOnlyFramed = exchangeUsesFraming(config, context);
+      if (sendOnlyFramed) {
+        clearReceiveResidue(context);
+        context.frameDecoder?.reset();
+      }
+      await this.sendData(config, context, sendOnlyFramed);
       await delayMs(config.delay, config.deadlineAt);
       return new Uint8Array(0);
     }
@@ -249,6 +254,9 @@ export abstract class ProtocolOperationTemplate {
       if (context.frameDecoder === undefined) {
         throw new Error("Frame decoder is not initialized");
       }
+
+      clearReceiveResidue(context);
+      context.frameDecoder.reset();
 
       const pending = readFrameWithResidue(
         context,
