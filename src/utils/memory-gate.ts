@@ -4,6 +4,18 @@ import { FirmwareMismatchError } from "../errors.js";
 import { evaluateFirmwareGate } from "./firmware-gate.js";
 import { findFirstMemoryStepIndex } from "./ensure-session.js";
 
+const DEFAULT_FIRMWARE_REFUSAL_MESSAGE = "Unsupported firmware: expected {label}, radio reports {value}.";
+
+export const formatFirmwareRefusalMessage = (
+  template: string | undefined,
+  label: string,
+  value: string | undefined,
+): string => {
+  const resolved = template ?? DEFAULT_FIRMWARE_REFUSAL_MESSAGE;
+  const reported = value ?? "(unknown)";
+  return resolved.replaceAll("{value}", reported).replaceAll("{label}", label);
+};
+
 export const runFirmwareGateIfNeeded = (
   radio: Radio,
   steps: RadioProtocolStep[],
@@ -46,8 +58,7 @@ export const runFirmwareGateIfNeeded = (
   }
 
   if (!result.matched && result.action === "refuse") {
-    const template = radio.firmware.message ?? `Firmware mismatch for ${radio.firmware.label}`;
-    const message = template.replace("{value}", result.value ?? "(unknown)");
+    const message = formatFirmwareRefusalMessage(radio.firmware.message, radio.firmware.label, result.value);
     throw new FirmwareMismatchError(message, result.value, radio.firmware.label);
   }
 };
