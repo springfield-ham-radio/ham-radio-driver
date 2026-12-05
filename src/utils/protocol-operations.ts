@@ -263,6 +263,7 @@ export abstract class ProtocolOperationTemplate {
         await this.sendData(config, context, useFraming);
         await delayMs(config.delay, config.deadlineAt);
         const decoded = await pending.promise;
+        context.variables.set("lastReceivedFrame", decoded.raw);
         return this.handleData(Buffer.from(decoded.payload), config, context, useFraming);
       } catch (error) {
         pending.cancel();
