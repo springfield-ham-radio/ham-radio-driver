@@ -37,7 +37,7 @@ export const matchFirmwareValue = (value: string, match: RadioFirmwareMatch): bo
     return prefixes.some((prefix) => value.startsWith(prefix));
   }
 
-  const regex = new RegExp(match.regex);
+  const regex = new RegExp(`^(?:${match.regex})$`);
   const result = regex.exec(value);
   if (!result) {
     return false;
