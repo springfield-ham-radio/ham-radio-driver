@@ -1,3 +1,20 @@
+## [3.10.0](https://github.com/springfield-ham-radio/ham-radio-driver/compare/v3.9.1...v3.10.0) (2026-12-06)
+
+### Features
+
+* **framing:** import frame codec from ham-radio-utils ([5a30387](https://github.com/springfield-ham-radio/ham-radio-driver/commit/5a30387454eb23f23cc15815a2362a983b1039c5))
+* **framing:** record lastReceivedFrame for framed replies ([85fea68](https://github.com/springfield-ham-radio/ham-radio-driver/commit/85fea68f0d13b246dc8359c5917f78e56618e728))
+
+### Bug Fixes
+
+* **firmware:** fill {label} and every {value} in the refusal message ([4205853](https://github.com/springfield-ham-radio/ham-radio-driver/commit/42058532c74d58b5e7216fd5b1d6058e77215708))
+* **firmware:** insert label and value literally in the refusal message ([d5979f0](https://github.com/springfield-ham-radio/ham-radio-driver/commit/d5979f04476c1ccd13bca6e5c6bf05a3fdec44c7))
+* **firmware:** match regex rules against the whole value ([6f34c40](https://github.com/springfield-ham-radio/ham-radio-driver/commit/6f34c4085d1e74d7a64b59b9084a7f7bbf0f91a0))
+* **firmware:** normalise version captures before semver comparison ([157db16](https://github.com/springfield-ham-radio/ham-radio-driver/commit/157db16ce324b6691e96304612f68a3b88643af1))
+* **framing:** clear port residue before every framed send ([863a654](https://github.com/springfield-ham-radio/ham-radio-driver/commit/863a6542a31b10e9cbc9b49ac890d5da79880d57))
+* **framing:** keep residue for framed exchanges that only expect ([33af006](https://github.com/springfield-ham-radio/ham-radio-driver/commit/33af00614519cd02ebbd1d158191c44176d9d5b1))
+* **write:** wait for the step delay before write verify ([f45872c](https://github.com/springfield-ham-radio/ham-radio-driver/commit/f45872cd51aaa693df9cef5c0c58e6619a1992ad))
+
 ## [3.9.1](https://github.com/springfield-ham-radio/ham-radio-driver/compare/v3.9.0...v3.9.1) (2026-12-05)
 
 ### Bug Fixes
