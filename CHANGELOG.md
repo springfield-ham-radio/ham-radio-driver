@@ -1,3 +1,9 @@
+## [3.10.1](https://github.com/springfield-ham-radio/ham-radio-driver/compare/v3.10.0...v3.10.1) (2026-12-14)
+
+### Bug Fixes
+
+* **deps:** bump @springfield/ham-radio-api ([e54feec](https://github.com/springfield-ham-radio/ham-radio-driver/commit/e54feec094f454ef7b0a50d92caf2040a7a845e9))
+
 ## [3.10.0](https://github.com/springfield-ham-radio/ham-radio-driver/compare/v3.9.1...v3.10.0) (2026-12-06)
 
 ### Features
