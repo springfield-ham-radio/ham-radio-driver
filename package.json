@@ -32,7 +32,7 @@
   },
   "dependencies": {
     "@springfield/ham-radio-api": "^18.9.1",
-    "@springfield/ham-radio-utils": "^4.24.0",
+    "@springfield/ham-radio-utils": "^4.25.1",
     "loglayer": "^9.4.0",
     "semver": "^7.8.6",
     "serialport": "^13.0.0"
