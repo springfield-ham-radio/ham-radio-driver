@@ -1,7 +1,14 @@
 import type { RadioByteToken, RadioExpect } from "@springfield/ham-radio-api";
 import type { ProtocolContext } from "../protocol-context.js";
 import { throwIfProtocolCancelled } from "./cancel-guard.js";
-import { checkFailWhen, extractExpectData, getExpectedLength, matchExpect } from "./expect-matcher.js";
+import {
+  checkFailWhen,
+  extractExpectData,
+  getExpectedLength,
+  matchExpect,
+  matchVariableLengthHeader,
+  replyLengthHeaderSize,
+} from "./expect-matcher.js";
 import { CleanupBudgetExceededError } from "./cleanup-budget-error.js";
 import { clearReceiveResidue, readFrameWithResidue } from "../framing/frame-reader.js";
 import { readFixedLengthWithResidue } from "./port-receive-residue.js";
@@ -25,6 +32,11 @@ export interface ExchangeConfig {
   deadlineAt?: number;
   framed?: boolean;
   failWhen?: RadioFailWhen[];
+  /**
+   * Top-level exchange only: when set with a matching unframed `expect` shape, read payload
+   * length from the reply after literals instead of using the chunk size.
+   */
+  lengthFromReply?: boolean;
 }
 
 const throwIfBudgetExceeded = (deadlineAt: number | undefined): void => {
@@ -295,6 +307,66 @@ export abstract class ProtocolOperationTemplate {
         return this.handleData(Buffer.from(payload), config, context, false);
       } catch (error) {
         pending.cancel();
+        throw error;
+      }
+    }
+
+    const variableHeaderSize =
+      config.lengthFromReply === true && !useFraming ? replyLengthHeaderSize(config.expect) : undefined;
+
+    if (variableHeaderSize !== undefined) {
+      const readPhaseEndsAt = Date.now() + boundedTimeoutMs(config.timeout, config.deadlineAt);
+
+      const remainingReadMs = (): number => Math.max(0, readPhaseEndsAt - Date.now());
+
+      const pendingHeader = readFixedLengthWithResidue(
+        context,
+        variableHeaderSize,
+        remainingReadMs(),
+        config.description,
+        config.deadlineAt,
+      );
+      void pendingHeader.promise.catch(() => undefined);
+
+      const sendWork = Promise.resolve(this.sendData(config, context, false))
+        .then(() => delayMs(config.delay, config.deadlineAt))
+        .catch((error: unknown) => {
+          pendingHeader.release();
+          throw error;
+        });
+
+      let header: Buffer;
+      try {
+        header = await Promise.all([pendingHeader.promise, sendWork]).then(([frame]) => frame);
+      } catch (error) {
+        pendingHeader.release();
+        throw error;
+      }
+
+      const payloadLength = header[variableHeaderSize - 1] ?? 0;
+      if (!matchVariableLengthHeader(header, config.expect as RadioByteToken[])) {
+        return this.handleData(header, config, context, false);
+      }
+
+      if (payloadLength === 0) {
+        return this.handleData(header, config, context, false);
+      }
+
+      const pendingData = readFixedLengthWithResidue(
+        context,
+        payloadLength,
+        remainingReadMs(),
+        config.description,
+        config.deadlineAt,
+      );
+      void pendingData.promise.catch(() => undefined);
+
+      try {
+        const data = await pendingData.promise;
+        const combined = Buffer.concat([header, data]);
+        return this.handleData(combined, config, context, false);
+      } catch (error) {
+        pendingData.release();
         throw error;
       }
     }

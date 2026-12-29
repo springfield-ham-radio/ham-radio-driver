@@ -14,6 +14,84 @@ export { applyExtracts } from "@springfield/ham-radio-utils";
 
 const expectTokens = (expect: RadioByteToken | RadioByteToken[]): RadioByteToken[] => (Array.isArray(expect) ? expect : [expect]);
 
+/** Bytes one expect literal token occupies on the wire (today always one). */
+export const literalExpectTokenByteWidth = (token: RadioByteToken): number => {
+  if (parseLiteralByte(token) === undefined) {
+    return 0;
+  }
+
+  return 1;
+};
+
+/**
+ * Top-level unframed exchange: literals, untyped `$length`, then `$data`.
+ * Returns the byte count through and including the length byte, or `undefined`.
+ */
+export const replyLengthHeaderSize = (expect: RadioExpect): number | undefined => {
+  if (!Array.isArray(expect) || expect.length < 3) {
+    return undefined;
+  }
+
+  if (expect.at(-2) !== "$length" || expect.at(-1) !== "$data") {
+    return undefined;
+  }
+
+  const literals = expect.slice(0, -2);
+  if (literals.length < 1) {
+    return undefined;
+  }
+
+  let size = 0;
+  for (const token of literals) {
+    const width = literalExpectTokenByteWidth(token);
+    if (width === 0) {
+      return undefined;
+    }
+
+    size += width;
+  }
+
+  return size + 1;
+};
+
+/** Whether `data` contains a full header and matching literal tokens through `$length`. */
+export const matchVariableLengthHeader = (data: Buffer, expect: RadioByteToken[]): boolean => {
+  const headerSize = replyLengthHeaderSize(expect);
+  if (headerSize === undefined || data.length < headerSize) {
+    return false;
+  }
+
+  let offset = 0;
+  for (const token of expect) {
+    if (token === "$data") {
+      break;
+    }
+
+    if (token === "$length") {
+      if (offset >= data.length) {
+        return false;
+      }
+
+      offset += 1;
+      continue;
+    }
+
+    const literal = parseLiteralByte(token);
+    if (literal === undefined) {
+      throw new Error(`Unable to match expect token: ${String(token)}`);
+    }
+
+    const width = literalExpectTokenByteWidth(token);
+    if (data[offset] !== literal) {
+      return false;
+    }
+
+    offset += width;
+  }
+
+  return data.length >= offset;
+};
+
 const getTokenWidth = (token: RadioByteToken, context: ProtocolContext): number => {
   if (token === "$data") {
     return getChunkLength(context);

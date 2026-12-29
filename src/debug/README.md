@@ -89,4 +89,6 @@ The `readMemory` and `writeMemory` arrays contain protocol steps that define how
 - An **exchange** with `send` and/or `expect`
 - A chunked **read** or **write** that repeats an exchange across memory segments
 
+Top-level exchanges whose `expect` is literal tokens, untyped `$length`, then `$data` read the payload length from the reply (shared timeout for the header and data). Chunked `read`/`write`, per-chunk `ack`, and `onError` cleanup keep fixed-length reads. Only `ExchangeExecutor` sets that behavior; nested exchanges do not.
+
 See the protocol DSL documentation for syntax.
