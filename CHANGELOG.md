@@ -1,3 +1,9 @@
+## [3.11.0](https://github.com/springfield-ham-radio/ham-radio-driver/compare/v3.10.2...v3.11.0) (2026-12-29)
+
+### Features
+
+* read variable-length replies in top-level unframed exchanges ([#73](https://github.com/springfield-ham-radio/ham-radio-driver/issues/73)) ([e954ffd](https://github.com/springfield-ham-radio/ham-radio-driver/commit/e954ffdec7e3e59db1676ab47aee60c683521bdc))
+
 ## [3.10.2](https://github.com/springfield-ham-radio/ham-radio-driver/compare/v3.10.1...v3.10.2) (2026-12-21)
 
 ### Bug Fixes
