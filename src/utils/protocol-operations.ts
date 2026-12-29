@@ -1,7 +1,7 @@
 import type { RadioByteToken, RadioExpect } from "@springfield/ham-radio-api";
 import type { ProtocolContext } from "../protocol-context.js";
 import { throwIfProtocolCancelled } from "./cancel-guard.js";
-import { checkFailWhen, extractExpectData, getExpectedLength, matchExpect } from "./expect-matcher.js";
+import { checkFailWhen, extractExpectData, getExpectedLength, matchExpect, replyLengthHeaderSize } from "./expect-matcher.js";
 import { CleanupBudgetExceededError } from "./cleanup-budget-error.js";
 import { clearReceiveResidue, readFrameWithResidue } from "../framing/frame-reader.js";
 import { readFixedLengthWithResidue } from "./port-receive-residue.js";
@@ -25,6 +25,8 @@ export interface ExchangeConfig {
   deadlineAt?: number;
   framed?: boolean;
   failWhen?: RadioFailWhen[];
+  /** Top-level exchange steps only. Reads `$data` length from the reply when `replyLengthHeaderSize` accepts the expect. */
+  lengthFromReply?: boolean;
 }
 
 const throwIfBudgetExceeded = (deadlineAt: number | undefined): void => {
@@ -218,6 +220,34 @@ const delayMs = async (milliseconds: number | undefined, deadlineAt?: number): P
   throwIfBudgetExceeded(deadlineAt);
 };
 
+/**
+ * Append the `$length` payload to a header that matched its literals. A mismatched or zero-length header
+ * is returned as is, so `handleData` reports `failWhen` or the mismatch without waiting for data.
+ */
+const readLengthPrefixedData = async (
+  header: Buffer,
+  headerSize: number,
+  readEndsAt: number,
+  config: ExchangeConfig,
+  context: ProtocolContext,
+): Promise<Buffer> => {
+  const literals = (config.expect as RadioByteToken[]).slice(0, headerSize - 1);
+  const dataLength = header[headerSize - 1]!;
+
+  if (dataLength === 0 || literals.some((token, index) => header[index] !== parseLiteralByte(token))) {
+    return header;
+  }
+
+  const data = await readFixedLengthWithResidue(
+    context,
+    dataLength,
+    Math.max(0, readEndsAt - Date.now()),
+    config.description,
+    config.deadlineAt,
+  ).promise;
+  return Buffer.concat([header, data]);
+};
+
 export abstract class ProtocolOperationTemplate {
   protected abstract validateConfiguration(config: ExchangeConfig): void;
   protected abstract handleData(data: Buffer, config: ExchangeConfig, context: ProtocolContext, framed: boolean): Uint8Array;
@@ -299,11 +329,14 @@ export abstract class ProtocolOperationTemplate {
       }
     }
 
-    const expectedLength = getExpectedLength(config.expect, context);
+    const headerSize = config.lengthFromReply ? replyLengthHeaderSize(config.expect) : undefined;
+    const expectedLength = headerSize ?? getExpectedLength(config.expect, context);
+    const timeoutMs = boundedTimeoutMs(config.timeout, config.deadlineAt);
+    const readEndsAt = Date.now() + timeoutMs;
     const pending = readFixedLengthWithResidue(
       context,
       expectedLength,
-      boundedTimeoutMs(config.timeout, config.deadlineAt),
+      timeoutMs,
       config.description,
       config.deadlineAt,
     );
@@ -317,7 +350,8 @@ export abstract class ProtocolOperationTemplate {
       });
 
     try {
-      const payload = await Promise.all([pending.promise, sendWork]).then(([frame]) => frame);
+      const received = await Promise.all([pending.promise, sendWork]).then(([frame]) => frame);
+      const payload = headerSize === undefined ? received : await readLengthPrefixedData(received, headerSize, readEndsAt, config, context);
       return this.handleData(payload, config, context, false);
     } catch (error) {
       pending.release();

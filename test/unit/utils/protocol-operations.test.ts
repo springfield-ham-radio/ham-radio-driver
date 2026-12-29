@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import { CleanupBudgetExceededError, ProtocolOperationTemplate, SendReceiveOperation } from '@src/utils/protocol-operations.js';
 import { CancelledException } from '@src/cancelled-exception.js';
+import { getPortReceiveState } from '@src/utils/port-receive-residue.js';
 import type { ProtocolContext } from '@src/protocol-context.js';
 import { ProtocolContextFactory } from './test-factories.js';
 
@@ -255,6 +256,50 @@ describe('protocol-operations', () => {
         } finally {
           vi.useRealTimers();
         }
+      });
+
+      it("uses one timeout for the header and data reads", async () => {
+        vi.useFakeTimers();
+
+        try {
+          const pending = operation.execute(
+            { send: ["V"], expect: ["V", "0x01", "$length", "$data"], lengthFromReply: true, timeout: 60 },
+            mockContext,
+          );
+          const assertion = expect(pending).rejects.toThrow(/Timeout waiting for response/);
+
+          await vi.advanceTimersByTimeAsync(40);
+          mockPort.emit("data", Buffer.from([0x56, 0x01, 4]));
+          await vi.advanceTimersByTimeAsync(20);
+          await assertion;
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("rejects once when send fails during a length-prefixed read", async () => {
+        (mockContext.port as any).write = (_data: Uint8Array, callback?: (error?: Error | null) => void) => {
+          callback?.(new Error("port write failed"));
+        };
+
+        await expect(
+          operation.execute(
+            { send: ["V"], expect: ["V", "0x01", "$length", "$data"], lengthFromReply: true, timeout: 10_000 },
+            mockContext,
+          ),
+        ).rejects.toThrow(/port write failed/);
+      });
+
+      it("keeps the fixed-length read for the same expect without lengthFromReply", async () => {
+        mockContext.variables.set("chunkLength", 4);
+
+        const pending = operation.execute({ send: ["V"], expect: ["V", "0x01", "$length", "$data"], timeout: 1000 }, mockContext);
+        setImmediate(() => {
+          mockPort.emit("data", Buffer.from([0x56, 0x01, 2, 0x41, 0x42, 0xaa, 0xbb]));
+        });
+
+        await expect(pending).resolves.toEqual(new Uint8Array([0x41, 0x42]));
+        expect(getPortReceiveState(mockContext).residue.length).toBe(0);
       });
 
       it("ignores empty CR wake echoes before the CAT reply", async () => {

@@ -32,6 +32,7 @@ export class ExchangeExecutor implements StepExecutor {
         retry: step.retry,
         failWhen: step.failWhen,
         framed: stepUsesFraming(step, context) ? true : step.framed,
+        lengthFromReply: true,
       },
       context,
     );

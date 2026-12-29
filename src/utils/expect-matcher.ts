@@ -14,6 +14,19 @@ export { applyExtracts } from "@springfield/ham-radio-utils";
 
 const expectTokens = (expect: RadioByteToken | RadioByteToken[]): RadioByteToken[] => (Array.isArray(expect) ? expect : [expect]);
 
+/**
+ * Header size (literals plus the length byte) for `[literal, ..., "$length", "$data"]`, otherwise `undefined`.
+ * Each literal token is one byte.
+ */
+export const replyLengthHeaderSize = (expect: RadioExpect): number | undefined => {
+  if (!Array.isArray(expect) || expect.length < 3 || expect.at(-2) !== "$length" || expect.at(-1) !== "$data") {
+    return undefined;
+  }
+
+  const literals = expect.slice(0, -2);
+  return literals.every((token) => parseLiteralByte(token) !== undefined) ? literals.length + 1 : undefined;
+};
+
 const getTokenWidth = (token: RadioByteToken, context: ProtocolContext): number => {
   if (token === "$data") {
     return getChunkLength(context);
