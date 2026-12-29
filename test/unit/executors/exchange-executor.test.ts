@@ -1,120 +1,80 @@
 import { EventEmitter } from "events";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { applyExtracts } from "@springfield/ham-radio-utils";
+import type { RadioExchange } from "@springfield/ham-radio-api";
 import { ExchangeExecutor } from "@src/executors/exchange-executor.js";
 import { KnownFailureReplyError } from "@src/errors.js";
 import { ensurePortReceiveTap, getPortReceiveState } from "@src/utils/port-receive-residue.js";
 import type { ProtocolContext } from "@src/protocol-context.js";
 import { ProtocolContextFactory } from "../utils/test-factories.js";
 
-const FIRMWARE_BASE = "DM32.TEST.0001";
-
-const firmwareReply = (charCount: number): Buffer => {
-  const payload = FIRMWARE_BASE.padEnd(charCount, "\0").slice(0, charCount);
-  return Buffer.concat([Buffer.from([0x56, 0x01, charCount]), Buffer.from(payload, "ascii")]);
-};
+const versionStep = (overrides: Partial<RadioExchange> = {}): RadioExchange => ({
+  send: ["V", "0x01"],
+  expect: ["V", "0x01", "$length", "$data"],
+  extract: { firmwareVersion: { offset: 0, type: "ascii" } },
+  timeout: 1000,
+  ...overrides,
+});
 
 describe("ExchangeExecutor variable-length replies", () => {
-  let mockPort: EventEmitter;
-  let context: ProtocolContext;
   const executor = new ExchangeExecutor();
-
-  const step = {
-    send: ["V", "0x01"],
-    expect: ["V", "0x01", "$length", "$data"] as const,
-    extract: {
-      firmwareVersion: { offset: 0, type: "ascii" as const },
-    },
-  };
+  let port: EventEmitter;
+  let replies: Buffer[][];
+  let context: ProtocolContext;
 
   beforeEach(() => {
-    mockPort = new EventEmitter();
+    port = new EventEmitter();
+    replies = [];
     context = ProtocolContextFactory.build({
-      port: Object.assign(mockPort, { write: () => true }) as ProtocolContext["port"],
+      port: Object.assign(port, {
+        write: () => {
+          const chunks = replies.shift() ?? [];
+          setImmediate(() => {
+            for (const chunk of chunks) {
+              port.emit("data", chunk);
+            }
+          });
+          return true;
+        },
+      }) as ProtocolContext["port"],
     });
     ensurePortReceiveTap(context);
   });
 
   afterEach(() => {
-    mockPort.removeAllListeners();
+    port.removeAllListeners();
   });
 
-  it.each([14, 15, 16])("decodes a %i-character firmware string", async (charCount) => {
-    const reply = firmwareReply(charCount);
-    const expectedPayload = FIRMWARE_BASE.padEnd(charCount, "\0").slice(0, charCount);
+  it("reads data split across chunks and keeps trailing bytes as residue", async () => {
+    replies.push([Buffer.from([0x56, 0x01, 6, 0x41, 0x42]), Buffer.from([0x43, 0x44, 0x45, 0x46, 0x57, 0x02])]);
 
-    const pending = executor.execute({ ...step, expect: [...step.expect] }, context);
-    setImmediate(() => {
-      mockPort.emit("data", reply);
-    });
-    await pending;
+    await executor.execute(versionStep(), context);
 
-    expect(context.variables.get("var.firmwareVersion")).toBe(expectedPayload);
-  });
-
-  it("keeps trailing bytes in residue", async () => {
-    const reply = Buffer.concat([firmwareReply(14), Buffer.from([0x57, 0x02])]);
-
-    const pending = executor.execute({ ...step, expect: [...step.expect] }, context);
-    setImmediate(() => {
-      mockPort.emit("data", reply);
-    });
-    await pending;
-
+    expect(context.variables.get("var.firmwareVersion")).toBe("ABCDEF");
     expect(Array.from(getPortReceiveState(context).residue)).toEqual([0x57, 0x02]);
   });
 
-  it("retries after a literal mismatch", async () => {
-    let sends = 0;
-    context.port = Object.assign(mockPort, {
-      write: () => {
-        sends += 1;
-        setImmediate(() => {
-          if (sends === 1) {
-            mockPort.emit(
-              "data",
-              Buffer.concat([Buffer.from([0x56, 0x02, 14]), firmwareReply(14).subarray(3)]),
-            );
-          } else {
-            mockPort.emit("data", firmwareReply(14));
-          }
-        });
-        return true;
-      },
-    }) as ProtocolContext["port"];
-    ensurePortReceiveTap(context);
+  it("fails on mismatched literals without waiting for data, then retries", async () => {
+    replies.push([Buffer.from([0x56, 0x02, 200])], [Buffer.from([0x56, 0x01, 2, 0x41, 0x42])]);
 
-    await executor.execute(
-      { ...step, expect: [...step.expect], retry: { attempts: 2, on: ["mismatch"] } },
-      context,
-    );
-    expect(sends).toBe(2);
+    await executor.execute(versionStep({ retry: { attempts: 2, on: ["mismatch"] } }), context);
+
+    expect(context.variables.get("var.firmwareVersion")).toBe("AB");
   });
 
-  it("throws failWhen before pattern mismatch", async () => {
-    const pending = executor.execute(
-      {
-        send: ["V"],
-        expect: ["V", "0x01", "$length", "$data"],
-        failWhen: [{ prefix: ["V", "0x15"], message: "radio refused" }],
-      },
-      context,
-    );
-    setImmediate(() => {
-      mockPort.emit("data", Buffer.from([0x56, 0x15, 0]));
-    });
+  it("reports failWhen instead of a pattern mismatch", async () => {
+    replies.push([Buffer.from([0x56, 0x15, 0])]);
 
-    await expect(pending).rejects.toBeInstanceOf(KnownFailureReplyError);
+    await expect(
+      executor.execute(versionStep({ failWhen: [{ prefix: ["V", "0x15"], message: "radio refused" }] }), context),
+    ).rejects.toBeInstanceOf(KnownFailureReplyError);
   });
 
-  it("accepts zero-length payloads", async () => {
-    const pending = executor.execute({ ...step, expect: [...step.expect] }, context);
-    setImmediate(() => {
-      mockPort.emit("data", Buffer.from([0x56, 0x01, 0]));
-    });
-    await pending;
+  it("returns an empty payload for a zero length without reading further", async () => {
+    replies.push([Buffer.from([0x56, 0x01, 0, 0x57])]);
+
+    await executor.execute(versionStep(), context);
 
     expect(context.variables.get("var.firmwareVersion")).toBe("");
-    expect(applyExtracts(new Uint8Array(0), step.extract).firmwareVersion).toBe("");
+    expect(Array.from(getPortReceiveState(context).residue)).toEqual([0x57]);
   });
 });

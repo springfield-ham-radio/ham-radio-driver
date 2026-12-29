@@ -10,7 +10,6 @@ import { CatWriteExecutor } from "./cat-write-executor.js";
 /**
  * Dispatches protocol steps to the first matching executor.
  * Read and write are checked before exchange so nested send/expect fields are not treated as a top-level exchange.
- * Only this registry path runs `ExchangeExecutor` (with variable-length top-level replies); `ack` and `onError` call `executeExchange` directly.
  */
 export class StepExecutorRegistry {
   private executors: StepExecutor[] = [];

@@ -1,11 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import {
-  extractExpectData,
-  getExpectedLength,
-  literalExpectTokenByteWidth,
-  matchExpect,
-  replyLengthHeaderSize,
-} from "@src/utils/expect-matcher.js";
+import { extractExpectData, getExpectedLength, matchExpect, replyLengthHeaderSize } from "@src/utils/expect-matcher.js";
 import type { ProtocolContext } from "@src/protocol-context.js";
 import { ProtocolContextFactory } from "./test-factories.js";
 
@@ -45,13 +39,13 @@ describe("expect-matcher", () => {
     expect(extractExpectData(new Uint8Array(frame), expectPattern, context)).toEqual(new Uint8Array(payload));
   });
 
-  it("recognises variable-length reply header shape", () => {
+  it("sizes the header only for literals, untyped $length, then $data", () => {
+    expect(replyLengthHeaderSize(["V", "0x01", 2, "$length", "$data"])).toBe(4);
     expect(replyLengthHeaderSize(["$length", "$data"])).toBeUndefined();
-    expect(replyLengthHeaderSize(["V", "0x01", "$length", "$data"])).toBe(3);
     expect(replyLengthHeaderSize(["V", "$address", "$length", "$data"])).toBeUndefined();
-    expect(replyLengthHeaderSize(["V", "0x01", "$length:u16le", "$data"])).toBeUndefined();
-    expect(literalExpectTokenByteWidth("0x56")).toBe(1);
-    expect(literalExpectTokenByteWidth("V")).toBe(1);
+    expect(replyLengthHeaderSize(["V", "$length:u8", "$data"])).toBeUndefined();
+    expect(replyLengthHeaderSize(["V", "$length", "$data", "0x06"])).toBeUndefined();
+    expect(replyLengthHeaderSize({ bytes: 3 })).toBeUndefined();
   });
 
   it("matches a Kenwood clone framed read with $block", () => {

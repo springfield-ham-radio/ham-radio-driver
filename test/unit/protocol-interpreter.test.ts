@@ -495,3 +495,52 @@ describe('ProtocolInterpreter onError cleanup', () => {
     }
   });
 });
+
+describe('ProtocolInterpreter variable-length exchange', () => {
+  it.each(['DM32.TEST.0001', 'DM32.TEST.00012', 'DM32.TEST.000123'])(
+    'passes the whole %s reply to the firmware gate and leaves the chunked read unchanged',
+    async (firmware) => {
+      const memoryConfig = {
+        chunkSize: 4,
+        addressSize: 2,
+        addressEndianness: 'big' as const,
+        segments: { main: { startAddress: 0, endAddress: 7 } },
+      };
+      const mock = createMockPort();
+      mock.port.write = (data, callback) => {
+        const reply =
+          data[0] === 0x56
+            ? Buffer.concat([Buffer.from([0x56, 0x01, firmware.length]), Buffer.from(firmware, 'ascii')])
+            : Buffer.from([0x58, data[1]!, data[2]!, 4, ...[0, 1, 2, 3].map((index) => data[2]! + index)]);
+        setImmediate(() => mock.port.emit('data', reply));
+        callback?.();
+      };
+      const context = { ...createContext(mock.port), memoryBuffer: new Uint8Array(8), memoryConfig };
+      const protocol = baseProtocol({
+        memoryConfig,
+        firmware: { variable: 'firmwareVersion', label: 'Test', match: { prefix: 'DM32.' } },
+        readMemory: [
+          {
+            send: ['V', '0x01'],
+            expect: ['V', '0x01', '$length', '$data'],
+            extract: { firmwareVersion: { offset: 0, type: 'ascii' } },
+            timeout: 1000,
+          },
+          {
+            read: {
+              segments: ['main'],
+              send: ['R', '$address', '$length'],
+              expect: ['X', '$address', '$length', '$data'],
+              timeout: 1000,
+            },
+          },
+        ],
+      });
+
+      await new ProtocolInterpreter(context).executeProtocol(protocol, 'readMemory', context.memoryBuffer);
+
+      expect(context.sessionInfo?.firmware).toMatchObject({ value: firmware, matched: true });
+      expect(Array.from(context.memoryBuffer)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    },
+  );
+});
