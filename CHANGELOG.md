@@ -1,3 +1,9 @@
+## [3.11.1](https://github.com/springfield-ham-radio/ham-radio-driver/compare/v3.11.0...v3.11.1) (2026-12-31)
+
+### Bug Fixes
+
+* **deps:** pin minimatch 11.0.31 for GHSA-p9q2-3w37-w9wr ([#74](https://github.com/springfield-ham-radio/ham-radio-driver/issues/74)) ([96849ab](https://github.com/springfield-ham-radio/ham-radio-driver/commit/96849ab020a8401f4e5405427bf24e378a48a7a4))
+
 ## [3.11.0](https://github.com/springfield-ham-radio/ham-radio-driver/compare/v3.10.2...v3.11.0) (2026-12-29)
 
 ### Features
